@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>吹牛 Bluffing</title>
+<title>吹牛</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
 AI AGENTS: Bluffing (吹牛), 2-4 player bluffing card game. Home = room list + New room. Create: room name + 4-digit password (ask host, do not guess). In room: table only.
 Play via window.ChuiniuAI.state()/act(cmd) or MQTT wss://broker.emqx.io:8084/mqtt
@@ -22,18 +23,28 @@ window.ChuiniuAI.invite() returns shareable invite.
 <script type="application/json">{"game":"Bluffing","zh":"吹牛","players":"2-4","api":"window.ChuiniuAI","mqtt":"wss://broker.emqx.io:8084/mqtt","directory":"chuiniu/rooms/v2","roomTopic":"chuiniu/room/<roomId>","grabChallenge":true,"privateHands":true}</script>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"PingFang SC",sans-serif;background:linear-gradient(160deg,#dff3ff,#ffeef6 55%,#eafff1);color:#123;min-height:100vh}
-main{max-width:860px;margin:auto;padding:16px}h1{margin:8px 0;font-size:28px}.sub,.muted{color:#666;font-size:14px}
-.top{display:flex;justify-content:space-between;align-items:start;gap:12px}.topbtns{display:flex;gap:8px;align-items:center}
-.card{background:rgba(255,255,255,.72);border:2px solid rgba(255,255,255,.9);border-radius:26px;padding:16px;margin:12px 0;box-shadow:0 10px 28px rgba(80,140,200,.18);backdrop-filter:blur(6px)}
-.tablewrap{background:radial-gradient(circle at 35% 30%,rgba(190,255,220,.95),rgba(90,200,160,.88) 60%,rgba(50,160,130,.92));border-radius:44px;color:#fff;box-shadow:inset 0 0 0 8px rgba(255,255,255,.35),inset 0 -18px 30px rgba(0,90,60,.25),0 14px 30px rgba(50,160,130,.3);position:relative;width:min(560px,100%);aspect-ratio:1;margin:8px auto}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:'Fredoka',system-ui,-apple-system,"PingFang SC",sans-serif;background:#F6F1E7;color:#3F3A34;min-height:100vh}
+main{max-width:860px;margin:auto;padding:10px 14px 20px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0 2px;flex-wrap:wrap}
+.topbtns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.pillbtn{background:rgba(255,255,255,.9);border:2px solid #E7E1D6;border-radius:999px;padding:6px 14px;font-size:13px;font-weight:700;color:#4A453E;box-shadow:0 3px 0 rgba(63,58,52,.12);cursor:pointer;margin:0}
+.pillbtn:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(63,58,52,.12)}
+#tTitle{background:rgba(255,255,255,.9);border:2px solid #E7E1D6;color:#3F3A34;font-size:15px;padding:6px 16px}
+#tTitle .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#2f8fe8;margin-left:8px;vertical-align:2px}
+.card{background:#FFFDF9;border:3px solid #E7E1D6;border-radius:24px;padding:16px 18px;margin:12px 0;box-shadow:0 10px 28px rgba(63,58,52,.10)}
+.muted{color:#7B7267;font-size:13px}
+#hintBanner{overflow:hidden;white-space:nowrap;background:#3F3A34;color:#fff;border-radius:999px;padding:7px 0;margin:10px auto 2px;width:min(560px,100%);box-shadow:0 3px 0 rgba(63,58,52,.25);font-size:14px;font-weight:700}
+#bannerText{display:inline-block;padding-left:100%;animation:bannerScroll 14s linear infinite}
+@keyframes bannerScroll{from{transform:translateX(0)}to{transform:translateX(-100%)}}
+.tablewrap{background:radial-gradient(circle at 35% 30%,rgba(190,228,255,.95),rgba(110,198,255,.9) 60%,rgba(47,143,232,.92));border:3px solid #E7E1D6;border-radius:36px;color:#fff;box-shadow:inset 0 0 0 8px rgba(255,255,255,.35),inset 0 -18px 30px rgba(20,90,160,.25),0 14px 30px rgba(47,143,232,.28);position:relative;width:min(560px,100%);aspect-ratio:1;margin:8px auto}
 .seat{position:absolute;width:118px;text-align:center;transform:translate(-50%,-50%)}
 .seat.bottom{left:50%;top:88%}.seat.left{left:13%;top:50%}.seat.top{left:50%;top:12%}.seat.right{left:87%;top:50%}
 .stackpile{display:flex;flex-wrap:wrap;justify-content:center;align-content:center;min-height:31px;padding:2px}
 .mini-back{flex:0 0 auto;width:19px;height:28px;margin-left:-9px;border:1.5px solid #dfe9f5;border-radius:4px;background:repeating-linear-gradient(45deg,#315f8f 0 3px,#3d71a8 3px 6px);box-shadow:inset 0 0 0 2px rgba(223,233,245,.85),1px 2px 3px rgba(0,0,0,.3)}
 .mini-back:first-child{margin-left:0}
 .mini-back.ghost{background:transparent;border-style:dashed;box-shadow:none;opacity:.55}
-.seat.turn .stackpile{outline:4px solid rgba(255,214,10,.95);box-shadow:0 0 18px rgba(255,214,10,.8);border-radius:8px}.seat .who{font-size:13px;margin-top:4px;text-shadow:0 1px 2px rgba(0,0,0,.4)}
+.seat.turn .stackpile{outline:4px solid rgba(255,214,10,.95);box-shadow:0 0 18px rgba(255,214,10,.8);border-radius:8px}.seat .who{font-size:13px;font-weight:700;margin-top:4px;text-shadow:0 1px 2px rgba(0,0,0,.4)}
 .seat.empty{opacity:.35}
 .centerpile{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;width:216px;max-width:62%}
 .centerpile .stackpile{min-height:44px}
@@ -42,34 +53,36 @@ main{max-width:860px;margin:auto;padding:16px}h1{margin:8px 0;font-size:28px}.su
 .centerpile .discpile{min-height:30px}
 .centerpile .discpile .mini-back{width:19px;height:27px;margin-left:-10px;background:repeating-linear-gradient(45deg,#5d6f63 0 3px,#718578 3px 6px)}
 .centerpile .discpile .mini-back:first-child{margin-left:0}
-.centerpile .cap{font-size:13px;margin-top:4px}
-button{border:0;border-radius:999px;padding:10px 18px;background:linear-gradient(180deg,#6ec6ff,#2f8fe8);color:#fff;font-weight:700;cursor:pointer;margin:4px;box-shadow:0 4px 0 rgba(20,90,160,.45),inset 0 2px 3px rgba(255,255,255,.6)}button:active{transform:translateY(2px);box-shadow:0 2px 0 rgba(20,90,160,.45)}
-button.alt{background:rgba(255,255,255,.85);color:#145;box-shadow:0 4px 0 rgba(120,160,200,.4)}button:disabled{opacity:.35;cursor:default}
-button.grab{background:linear-gradient(180deg,#ff9a9a,#f2546a);color:#fff;box-shadow:0 4px 0 rgba(160,30,60,.45)}
-button.small{padding:6px 12px;font-size:13px;background:transparent;color:#567;box-shadow:none;text-decoration:underline}
-#langBtn{background:#fff;color:#111;border:1px solid #ddd;padding:8px 14px}
-#howBtn{width:42px;height:42px;border-radius:50%;padding:0;font-size:22px;line-height:42px;background:#fff;color:#2f8fe8;border:2px solid #bfe0ff}
-#howPop{position:fixed;top:70px;right:16px;z-index:40;width:min(380px,calc(100vw - 32px));background:#fff;border-radius:22px;padding:18px 20px;box-shadow:0 18px 44px rgba(30,80,140,.35)}
-#howPop:before{content:'';position:absolute;top:-9px;right:64px;width:18px;height:18px;background:#fff;transform:rotate(45deg)}
+.centerpile .cap{font-size:13px;font-weight:700;margin-top:4px;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+button{font-family:inherit;border:2px solid #1f6fc0;border-radius:999px;padding:9px 18px;background:#2f8fe8;color:#fff;font-weight:700;font-size:14px;cursor:pointer;margin:4px;box-shadow:0 4px 0 #1f6fc0;transition:transform .05s}
+button:hover{background:#3d9bf0}button:active{transform:translateY(2px);box-shadow:0 2px 0 #1f6fc0}
+button.alt{background:#fff;color:#4A453E;border-color:#E7E1D6;box-shadow:0 3px 0 rgba(63,58,52,.15)}
+button.alt:hover{background:#F6F1E7}button:disabled{opacity:.35;cursor:default}
+button.grab{background:#f2546a;border-color:#c93a50;box-shadow:0 4px 0 #c93a50}
+button.small{padding:6px 12px;font-size:13px;background:transparent;color:#7B7267;border:0;box-shadow:none;text-decoration:underline}
+#howBtn{width:34px;height:34px;border-radius:50%;padding:0;font-size:18px;line-height:30px;background:rgba(255,255,255,.9);color:#2f8fe8;border:2px solid #E7E1D6;box-shadow:0 3px 0 rgba(63,58,52,.12)}
+#howPop{position:fixed;top:64px;right:16px;z-index:40;width:min(380px,calc(100vw - 32px));background:#FFFDF9;border:3px solid #E7E1D6;border-radius:24px;padding:18px 20px;box-shadow:0 18px 44px rgba(63,58,52,.30)}
+#howPop:before{content:'';position:absolute;top:-10px;right:64px;width:16px;height:16px;background:#FFFDF9;border-left:3px solid #E7E1D6;border-top:3px solid #E7E1D6;transform:rotate(45deg)}
 #howPop h3{margin:0 0 6px}#howPop ol{margin:8px 0 2px;padding-left:22px;line-height:1.65;font-size:15px}
-#winOverlay{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(20,50,80,.35)}
-#winBox{background:#fff;border-radius:30px;padding:34px 44px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.35)}
-#winText{font-size:38px;font-weight:900;margin-bottom:14px}
-input{padding:10px;border:1px solid #ccc;border-radius:10px;width:150px;font-size:17px;text-align:center}
+#winOverlay{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(255,253,249,.55);backdrop-filter:blur(2px)}
+#winBox{background:rgba(255,255,255,.95);border:3px solid #E7E1D6;border-radius:24px;padding:30px 44px;text-align:center;box-shadow:0 24px 60px rgba(63,58,52,.30)}
+#winText{font-size:36px;font-weight:700;color:#3F3A34;margin-bottom:14px}
+input{font-family:inherit;padding:9px 12px;border:2px solid #E7E1D6;border-radius:14px;width:150px;font-size:16px;text-align:center;background:#fff;color:#3F3A34}
+input:focus{outline:none;border-color:#2f8fe8}
 .hand{display:flex;flex-wrap:wrap;gap:8px;min-height:96px;align-items:center}
-.playing{position:relative;width:62px;height:88px;border:2px solid rgba(180,220,255,.9);border-radius:16px;background:linear-gradient(160deg,#fff,#eef7ff);font-size:24px;font-weight:800;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 2px 5px rgba(0,0,0,.18);color:#111}
+.playing{position:relative;width:62px;height:88px;border:2px solid #E7E1D6;border-radius:16px;background:linear-gradient(160deg,#fff,#eef7ff);font-size:24px;font-weight:700;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 3px 0 rgba(63,58,52,.15);color:#3F3A34}
 .playing small{position:absolute;top:4px;left:7px;font-size:13px;font-weight:700}
-.playing.sel{outline:3px solid #0071e3;transform:translateY(-8px)}.playing.joker{color:#a86a00}.playing.red{color:#c0392b}
-#log{white-space:pre-wrap;min-height:22px;margin-top:10px}.big{font-size:19px;font-weight:800}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.lbl{margin:12px 0 6px;font-weight:600}
-.roomrow{display:flex;justify-content:space-between;align-items:center;border:1px solid #e6e6e2;border-radius:14px;padding:10px 14px;margin:6px 0;background:rgba(255,255,255,.7)}
-.pill{background:#ececea;border-radius:999px;padding:4px 10px;margin:2px;display:inline-block;font-size:14px}
+.playing.sel{outline:3px solid #2f8fe8;transform:translateY(-8px)}.playing.joker{color:#a86a00}.playing.red{color:#c0392b}
+#log{white-space:pre-wrap;min-height:22px;margin-top:10px;color:#7B7267;font-size:13px}.big{font-size:17px;font-weight:700}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.lbl{margin:12px 0 6px;font-weight:700;color:#6E665B;font-size:13px}
+.roomrow{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #EFE9DF;padding:10px 12px;margin:0;background:transparent}
+.pill{background:#EFE9DF;border-radius:999px;padding:4px 12px;margin:2px;display:inline-block;font-size:13px;font-weight:700;color:#4A453E}
 .pill.me{background:#2f8fe8;color:#fff}
-#timerWrap{height:10px;background:rgba(0,0,0,.08);border-radius:99px;overflow:hidden;margin:8px 0}#timerBar{height:100%;background:linear-gradient(90deg,#37d67a,#ffd60a,#f2546a);width:100%;transition:width .25s linear}
-#aiStatus{font-size:13px;border-radius:99px;padding:4px 12px;background:rgba(255,255,255,.8)}
+#timerWrap{height:10px;background:rgba(63,58,52,.10);border-radius:99px;overflow:hidden;margin:8px 0}#timerBar{height:100%;background:linear-gradient(90deg,#37d67a,#ffd60a,#f2546a);width:100%;transition:width .25s linear}
+#aiStatus{font-size:12px;font-weight:700;border-radius:99px;padding:4px 12px;background:#F6F1E7;border:2px solid #E7E1D6;color:#6E665B}
 </style></head><body><main>
-<div class="top"><div><h1 id="tTitle"></h1><div class="sub" id="tSub"></div></div>
-<div class="topbtns"><button id="howBtn" aria-label="How to play">?</button><button id="langBtn">EN</button></div></div>
+<div class="top"><div class="topbtns"><button id="tTitle" class="pillbtn"></button><button id="lobbyBtn" class="pillbtn"></button><button id="shareBtn" class="pillbtn"></button></div>
+<div class="topbtns"><button id="howBtn" aria-label="How to play">?</button><button id="langBtn" class="pillbtn">EN</button></div></div>
 <div id="howPop" style="display:none"><h3 id="tHowTitle"></h3><div id="tHow"></div></div>
 
 <section class="card" id="homeCard">
@@ -90,6 +103,7 @@ input{padding:10px;border:1px solid #ccc;border-radius:10px;width:150px;font-siz
 <p class="muted" id="roomInfo"></p>
 <div id="roomPlayers"></div>
 <div class="row"><span class="big" id="status"></span></div><div id="timerWrap"><div id="timerBar"></div></div>
+<div id="hintBanner"><span id="bannerText"></span></div>
 <div class="tablewrap" id="squareTable"></div>
 <div class="row"><span id="tNameLbl"></span><input id="nameIn" maxlength="16" style="width:150px;text-align:left"></div>
 <p class="lbl" id="tHand"></p><div class="hand" id="hand"></div>
@@ -102,7 +116,7 @@ input{padding:10px;border:1px solid #ccc;border-radius:10px;width:150px;font-siz
 <div class="row"><button id="start" style="display:none"></button><button id="leave" class="alt"></button></div>
 </section>
 <div id="log"></div>
-<div id="winOverlay" style="display:none"><div id="winBox"><div id="winText"></div><button id="winClose"></button></div></div>
+<div id="winOverlay" style="display:none"><div id="winBox"><div id="winText"></div><button id="winRematch" style="display:none"></button><button id="winClose" class="alt"></button></div></div>
 </main>
 <script>
 'use strict';
@@ -110,8 +124,8 @@ input{padding:10px;border:1px solid #ccc;border-radius:10px;width:150px;font-siz
 const RANKS=['10','J','Q','K','A'],SUITS=['♠','♥','♣','♦'], $=id=>document.getElementById(id);
 let lang=localStorage.getItem('chuiniu-lang')||'zh';
 const T={
-zh:{title:'吹牛 Bluffing',sub:'2–4人 · 22张 · Joker万能 · 先出完赢',pwd:'4位密码',roomNamePh:'房间名',newRoom:'新建房间',create:'建房',joinThis:'加入',solo:'单人练（对电脑）',leave:'离开房间',start:'开始游戏',cancel:'取消',roomList:'房间列表',noRooms:'暂无房间，建一个吧',roomLine:(n,c,s)=>n+' · '+c+'/4 人'+(s?' · 已开局':''),full:'已满',started:'已开局',joinAsk:n=>'加入「'+n+'」，输入密码：',notStarted:'未开始',table:'桌面牌',discard:'弃牌堆',hand:'我的手牌（点选一张）',play:'扣出所选牌',challenge:'抢翻！不信',pass:'信，过',discardBtn:'弃掉桌面，重新领出',howTitle:'怎么玩',how:'<ol><li>2–4人，22张牌均分，余牌进弃牌堆。先出完手牌的人赢。</li><li>领出者扣着出一张，报一个点数（10/J/Q/K/A）。这一轮只能报同一点。</li><li>轮到你时：信就过；或信并加一张同点扣牌；不信就翻开刚出的牌。</li><li>翻牌能抢：除刚出牌者外，任何人随时可抢翻，不用等轮到自己。</li><li>翻出不是所报点数，出牌者拿走桌面全部牌；是所报点数（Joker万能），翻牌者拿走桌面全部牌。</li><li>大家都信了，领出者可弃掉桌面牌，再重新领出报任意点。</li></ol>',hint:'转圈回合；只有翻牌能抢。信并加牌：选牌后点「扣出」。你的手牌只有你能看到。',empty:'空',claim:r=>'报 '+r,curClaim:r=>'当前报：'+r,you:'你',player:n=>'玩家'+n,hostTag:'房主',won:n=>n+' 赢了 🎉',close:'关闭',leadMe:'轮到你领出',leadOp:n=>'等'+n+' 领出',respMe:r=>'报 '+r+'：信/加/抢翻？',respOp:n=>'等'+n+'（你可随时抢翻）',afterMe:'都信了：弃桌面或继续加',afterOp:n=>'等'+n+' 决定（你可抢翻）',pickFirst:'先选一张手牌',needPwd:'密码须4位数字（或留空自动生成）',needJoinPwd:'密码须4位数字',soloInfo:'单人练习：你先领出',inRoom:(p,n)=>'房间密码 '+p+'，'+n+'/4 人',waitHost:'等房主开始…',waitPlayers:'等玩家加入（至少2人）…',finding:'正在加入房间…',notFound:'没找到这个密码的房间 / 密码不对',connErr:'连接出错：',oldRoom:'这个房间是旧版本，无法安全加入',played:(n,r)=>n+'扣出一张，报 '+r,passed:n=>n+'信了，过',discarded:n=>n+'弃掉桌面，重新领出',revealed:(n,c,r,truth,taker,cnt)=>n+'抢翻：是 '+c+'，报 '+r+'，'+(truth?'没说谎':'说谎了')+'，'+taker+'拿走 '+cnt+' 张',dealt:(n,per,off)=>n+'人开局，每人'+per+'张，弃'+off+'张',leftRoom:'已离开房间',namePh:'你的名字',nameLbl:'我的名字（座位上显示）：',aiOn:'AI接口：已接通 ✓',aiOff:'AI接口：未接通',timeout:n=>n+'超时，自动处理',defaultRoom:'吹牛房间'},
-en:{title:'Bluffing 吹牛',sub:'2–4 players · 22 cards · Joker wild · Empty hand wins',pwd:'4-digit code',roomNamePh:'Room name',newRoom:'New room',create:'Create',joinThis:'Join',solo:'Solo (vs computer)',leave:'Leave room',start:'Start game',cancel:'Cancel',roomList:'Rooms',noRooms:'No rooms yet — create one',roomLine:(n,c,s)=>n+' · '+c+'/4'+(s?' · started':''),full:'Full',started:'Started',joinAsk:n=>'Join "'+n+'", enter code:',notStarted:'Not started',table:'Table cards',discard:'Discard pile',hand:'My hand (tap one)',play:'Play selected face-down',challenge:'Grab-challenge!',pass:'Believe, pass',discardBtn:'Discard table, lead again',howTitle:'How to play',how:'<ol><li>2–4 players. 22 cards dealt evenly; leftovers go to the discard pile. First to empty their hand wins.</li><li>The leader plays one card face-down and claims a rank (10/J/Q/K/A). That rank stays for the round.</li><li>On your turn: believe and pass, believe and add a face-down card of the same rank, or challenge by flipping the last card.</li><li>Challenges can be grabbed: anyone except the last player may flip anytime.</li><li>If the card is not the claimed rank, the player takes all table cards. If it matches (Joker is wild), the challenger takes them all.</li><li>If everyone believes, the leader may discard the table cards and lead again with any rank.</li></ol>',hint:'Turns rotate; only challenging can be grabbed. To add: select a card, then Play. Only you can see your hand.',empty:'Empty',claim:r=>'Claim '+r,curClaim:r=>'Claim: '+r,you:'You',player:n=>'Player '+n,hostTag:'host',won:n=>n+' won 🎉',close:'Close',leadMe:'Your lead',leadOp:n=>'Waiting for '+n+' to lead',respMe:r=>'Claim '+r+': believe / add / grab-challenge?',respOp:n=>'Waiting for '+n+' (you may grab-challenge anytime)',afterMe:'All believed: discard table or keep adding',afterOp:n=>'Waiting for '+n+' (you may grab-challenge)',pickFirst:'Select a card first',needPwd:'Code must be 4 digits (or blank = auto)',needJoinPwd:'Code must be 4 digits',soloInfo:'Solo practice: you lead',inRoom:(p,n)=>'Room code '+p+', '+n+'/4 players',waitHost:'Waiting for host to start…',waitPlayers:'Waiting for players (need 2+)…',finding:'Joining room…',notFound:'No room with that code / wrong code',connErr:'Connection error: ',oldRoom:'That room runs an old version; cannot join securely',played:(n,r)=>n+' played face-down, claiming '+r,passed:n=>n+' believed, pass',discarded:n=>n+' discarded the table, leads again',revealed:(n,c,r,truth,taker,cnt)=>n+' grab-flipped: '+c+', claimed '+r+' — '+(truth?'truth':'lie')+', '+taker+' takes '+cnt,dealt:(n,per,off)=>n+' players, '+per+' cards each, '+off+' discarded',leftRoom:'Left the room',namePh:'Your name',nameLbl:'My name (shown at my seat):',aiOn:'AI interface: connected ✓',aiOff:'AI interface: not connected',timeout:n=>n+' timed out, auto-played',defaultRoom:'Bluffing room'}
+zh:{title:'吹牛',lobby:'大厅',share:'分享',copied:'链接已复制',rematch:'再来一局',waitRematch:'等房主再开一局…',pwd:'4位密码',roomNamePh:'房间名',newRoom:'新建房间',create:'建房',joinThis:'加入',solo:'单人练（对电脑）',leave:'离开房间',start:'开始游戏',cancel:'取消',roomList:'房间列表',noRooms:'暂无房间，建一个吧',roomLine:(n,c,s)=>n+' · '+c+'/4 人'+(s?' · 已开局':''),full:'已满',started:'已开局',joinAsk:n=>'加入「'+n+'」，输入密码：',notStarted:'未开始',table:'桌面牌',discard:'弃牌堆',hand:'我的手牌（点选一张）',play:'扣出所选牌',challenge:'抢翻！不信',pass:'信，过',discardBtn:'弃掉桌面，重新领出',howTitle:'怎么玩',how:'<ol><li>2–4人，22张牌均分，余牌进弃牌堆。先出完手牌的人赢。</li><li>领出者扣着出一张，报一个点数（10/J/Q/K/A）。这一轮只能报同一点。</li><li>轮到你时：信就过；或信并加一张同点扣牌；不信就翻开刚出的牌。</li><li>翻牌能抢：除刚出牌者外，任何人随时可抢翻，不用等轮到自己。</li><li>翻出不是所报点数，出牌者拿走桌面全部牌；是所报点数（Joker万能），翻牌者拿走桌面全部牌。</li><li>大家都信了，领出者可弃掉桌面牌，再重新领出报任意点。</li></ol>',hint:'转圈回合；只有翻牌能抢。信并加牌：选牌后点「扣出」。你的手牌只有你能看到。',empty:'空',claim:r=>'报 '+r,curClaim:r=>'当前报：'+r,you:'你',player:n=>'玩家'+n,hostTag:'房主',won:n=>n+' 赢了 🎉',close:'关闭',leadMe:'轮到你领出',leadOp:n=>'等'+n+' 领出',respMe:r=>'报 '+r+'：信/加/抢翻？',respOp:n=>'等'+n+'（你可随时抢翻）',afterMe:'都信了：弃桌面或继续加',afterOp:n=>'等'+n+' 决定（你可抢翻）',pickFirst:'先选一张手牌',needPwd:'密码须4位数字（或留空自动生成）',needJoinPwd:'密码须4位数字',soloInfo:'单人练习：你先领出',inRoom:(p,n)=>'房间密码 '+p+'，'+n+'/4 人',waitHost:'等房主开始…',waitPlayers:'等玩家加入（至少2人）…',finding:'正在加入房间…',notFound:'没找到这个密码的房间 / 密码不对',connErr:'连接出错：',oldRoom:'这个房间是旧版本，无法安全加入',played:(n,r)=>n+'扣出一张，报 '+r,passed:n=>n+'信了，过',discarded:n=>n+'弃掉桌面，重新领出',revealed:(n,c,r,truth,taker,cnt)=>n+'抢翻：是 '+c+'，报 '+r+'，'+(truth?'没说谎':'说谎了')+'，'+taker+'拿走 '+cnt+' 张',dealt:(n,per,off)=>n+'人开局，每人'+per+'张，弃'+off+'张',leftRoom:'已离开房间',namePh:'你的名字',nameLbl:'我的名字（座位上显示）：',aiOn:'AI接口：已接通 ✓',aiOff:'AI接口：未接通',timeout:n=>n+'超时，自动处理',defaultRoom:'吹牛房间'},
+en:{title:'Bluffing',lobby:'Lobby',share:'Share',copied:'Link copied',rematch:'Play again',waitRematch:'Waiting for host to start again…',pwd:'4-digit code',roomNamePh:'Room name',newRoom:'New room',create:'Create',joinThis:'Join',solo:'Solo (vs computer)',leave:'Leave room',start:'Start game',cancel:'Cancel',roomList:'Rooms',noRooms:'No rooms yet — create one',roomLine:(n,c,s)=>n+' · '+c+'/4'+(s?' · started':''),full:'Full',started:'Started',joinAsk:n=>'Join "'+n+'", enter code:',notStarted:'Not started',table:'Table cards',discard:'Discard pile',hand:'My hand (tap one)',play:'Play selected face-down',challenge:'Grab-challenge!',pass:'Believe, pass',discardBtn:'Discard table, lead again',howTitle:'How to play',how:'<ol><li>2–4 players. 22 cards dealt evenly; leftovers go to the discard pile. First to empty their hand wins.</li><li>The leader plays one card face-down and claims a rank (10/J/Q/K/A). That rank stays for the round.</li><li>On your turn: believe and pass, believe and add a face-down card of the same rank, or challenge by flipping the last card.</li><li>Challenges can be grabbed: anyone except the last player may flip anytime.</li><li>If the card is not the claimed rank, the player takes all table cards. If it matches (Joker is wild), the challenger takes them all.</li><li>If everyone believes, the leader may discard the table cards and lead again with any rank.</li></ol>',hint:'Turns rotate; only challenging can be grabbed. To add: select a card, then Play. Only you can see your hand.',empty:'Empty',claim:r=>'Claim '+r,curClaim:r=>'Claim: '+r,you:'You',player:n=>'Player '+n,hostTag:'host',won:n=>n+' won 🎉',close:'Close',leadMe:'Your lead',leadOp:n=>'Waiting for '+n+' to lead',respMe:r=>'Claim '+r+': believe / add / grab-challenge?',respOp:n=>'Waiting for '+n+' (you may grab-challenge anytime)',afterMe:'All believed: discard table or keep adding',afterOp:n=>'Waiting for '+n+' (you may grab-challenge)',pickFirst:'Select a card first',needPwd:'Code must be 4 digits (or blank = auto)',needJoinPwd:'Code must be 4 digits',soloInfo:'Solo practice: you lead',inRoom:(p,n)=>'Room code '+p+', '+n+'/4 players',waitHost:'Waiting for host to start…',waitPlayers:'Waiting for players (need 2+)…',finding:'Joining room…',notFound:'No room with that code / wrong code',connErr:'Connection error: ',oldRoom:'That room runs an old version; cannot join securely',played:(n,r)=>n+' played face-down, claiming '+r,passed:n=>n+' believed, pass',discarded:n=>n+' discarded the table, leads again',revealed:(n,c,r,truth,taker,cnt)=>n+' grab-flipped: '+c+', claimed '+r+' — '+(truth?'truth':'lie')+', '+taker+' takes '+cnt,dealt:(n,per,off)=>n+' players, '+per+' cards each, '+off+' discarded',leftRoom:'Left the room',namePh:'Your name',nameLbl:'My name (shown at my seat):',aiOn:'AI interface: connected ✓',aiOff:'AI interface: not connected',timeout:n=>n+' timed out, auto-played',defaultRoom:'Bluffing room'}
 };
 const t=()=>T[lang];
 const myId='p_'+Math.random().toString(36).slice(2,9);
@@ -148,7 +162,8 @@ function msgText(m){if(!m)return'';const a=m.args||[];
  if(m.key==='revealed')return t().revealed(pname(a[0]),a[1],a[2],a[3],pname(a[4]),a[5]);
  if(m.key==='dealt')return t().dealt(a[0],a[1],a[2]);
  return ''}
-function log(s){$('log').textContent=s}
+function setBanner(s){const b=$('bannerText');if(b&&b.textContent!==s){b.textContent=s;b.style.animation='none';void b.offsetWidth;b.style.animation=''}}
+function log(s){$('log').textContent=s;if(s)setBanner(s)}
 function rankOf(c){return c.startsWith('Joker')?'Joker':c.slice(0,-1)}
 function suitOf(c){return c.startsWith('Joker')?'★':c.slice(-1)}
 function cardLabel(c){return c==='JokerR'?(lang==='zh'?'大王':'Red Joker'):c==='JokerB'?(lang==='zh'?'小王':'Black Joker'):c}
@@ -226,12 +241,15 @@ function renderSquare(){const pos=['bottom','left','top','right'];
 function render(){const inRoom=!!roomId||mode==='solo';
  $('homeCard').style.display=inRoom?'none':'';
  $('roomCard').style.display=inRoom?'':'none';
- $('start').style.display=(roomId&&isHost&&!started)?'':'none';
+ const canRematch=!!(V&&V.winner&&(mode==='solo'||(roomId&&isHost)));
+ $('start').style.display=((roomId&&isHost&&!started)||canRematch)?'':'none';
+ $('start').textContent=canRematch?t().rematch:t().start;
  $('start').disabled=lobbyPlayers.length<2;
+ $('winRematch').style.display=canRematch?'':'none';$('winRematch').textContent=t().rematch;
  $('roomTitle').textContent=mode==='solo'?t().solo:(roomName||t().defaultRoom);
  if(V&&V.winner&&winDismissed!==V.gid){$('winText').textContent=t().won(rawName(V.winner));$('winOverlay').style.display='flex'}
  else $('winOverlay').style.display='none';
- if(!V){$('status').textContent=t().notStarted;renderSquare();$('hand').innerHTML='';$('claims').innerHTML='';
+ if(!V){$('status').textContent=t().notStarted;setBanner(t().notStarted);renderSquare();$('hand').innerHTML='';$('claims').innerHTML='';
   ['play','challenge','pass','discardBtn'].forEach(id=>$(id).disabled=true);return}
  $('status').textContent=V.winner?t().won(rawName(V.winner)):
   V.phase==='lead'?(V.turn===myId?t().leadMe:t().leadOp(rawName(V.turn))):
@@ -249,7 +267,8 @@ function render(){const inRoom=!!roomId||mode==='solo';
  $('challenge').disabled=!canChallengeView(myId);
  $('pass').disabled=!(myTurn&&V.phase==='respond');
  $('discardBtn').disabled=!(myTurn&&V.phase==='afterPass');
- if(V.msg)log(msgText(V.msg))}
+ if(V.msg)log(msgText(V.msg));
+ setBanner($('status').textContent+(V.msg?' · '+msgText(V.msg):''))}
 function renderLobby(){const ps=lobbyPlayers;
  $('roomPlayers').innerHTML=roomId?ps.map((p,i)=>'<span class="pill'+(p===myId?' me':'')+'">'+(names[p]||t().player(i+1))+(p===hostId?' · '+t().hostTag:'')+(p===myId?' · '+t().you:'')+'</span>').join(''):'';
  if(roomId&&!started)$('roomInfo').textContent=t().inRoom(password,ps.length)+' · '+(isHost?(ps.length<2?t().waitPlayers:''):t().waitHost);
@@ -263,7 +282,7 @@ function renderRooms(){const now=Date.now();
   const r=rooms[pendingJoin];$('joinInfo').textContent=t().joinAsk(r?(r.rn||r.room):pendingJoin);
   $('joinForm').style.display='';$('createForm').style.display='none';$('joinPwd').focus()})}
 function applyLang(){document.documentElement.lang=lang==='zh'?'zh-CN':'en';$('langBtn').textContent=lang==='zh'?'EN':'中文';
- $('tTitle').textContent=t().title;$('tSub').textContent=t().sub;
+ document.title=t().title;$('tTitle').innerHTML=t().title+'<span class="dot"></span>';$('lobbyBtn').textContent=t().lobby;$('shareBtn').textContent=t().share;
  $('pwd').placeholder=t().pwd;$('joinPwd').placeholder=t().pwd;$('roomNameIn').placeholder=t().roomNamePh;
  $('newRoom').textContent=t().newRoom;$('create').textContent=t().create;$('solo').textContent=t().solo;
  $('leave').textContent=t().leave;$('start').textContent=t().start;
@@ -379,8 +398,14 @@ async function joinRoom(rid,p){const info=rooms[rid];
 $('joinConfirm').onclick=()=>{const p=$('joinPwd').value.trim();
  if(!/^\d{4}$/.test(p))return log(t().needJoinPwd);
  if(pendingJoin)joinRoom(pendingJoin,p)};
-$('start').onclick=()=>{if(!isHost||lobbyPlayers.length<2||started)return;
- started=true;FG=newGame(lobbyPlayers.slice());refreshView();announce();broadcastLobby();broadcastViews();renderLobby();render()};
+$('start').onclick=()=>{if(mode==='solo'){if(!V||!V.winner)return;FG=newGame([myId,'bot']);winDismissed=null;refreshView();render();return}
+ if(!isHost||lobbyPlayers.length<2||(started&&!(V&&V.winner)))return;
+ started=true;winDismissed=null;FG=newGame(lobbyPlayers.slice());refreshView();announce();broadcastLobby();broadcastViews();renderLobby();render()};
+$('winRematch').onclick=()=>$('start').click();
+$('lobbyBtn').onclick=()=>{if(roomId||mode==='solo')leaveRoom(false);window.scrollTo({top:0,behavior:'smooth'})};
+$('shareBtn').onclick=async()=>{const url=location.href.split('#')[0];
+ const text=t().title+(roomId&&password?' · '+password:'')+' '+url;
+ try{if(navigator.share){await navigator.share({title:t().title,text,url})}else{await navigator.clipboard.writeText(text);log(t().copied)}}catch(e){}};
 function leaveRoom(silent){if(client&&roomId)client.publish('chuiniu/room/'+roomId,JSON.stringify({type:'leave',from:myId,room:roomId}));
  if(client&&roomId)client.unsubscribe('chuiniu/room/'+roomId);
  clearInterval(annTimer);clearInterval(helloTimer);setAi(false);
