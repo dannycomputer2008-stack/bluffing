@@ -172,6 +172,12 @@ body:has(#roomCard:not([style*="none"])) .top{flex:0 0 auto;margin-bottom:8px}
 .fx-stamp.ok{background:#37b24d}.fx-stamp.bad{background:#f2546a}
 @keyframes fxFlip{from{transform:translate(-50%,-50%) rotateY(90deg)}}
 @media(prefers-reduced-motion:reduce){#bannerText{animation-duration:20s}.seat.turn .who,#challenge.canGrab,#timerTxt.urgent{animation:none}#fxLayer{display:none}}
+/* v20261228s: Danny reverted two-row top — room info / timer / scrolling banner back to three loose rows; claim label top-left of white card, no on-table line */
+#roomCard .roomline,#roomCard #timerWrap,#roomCard #hintBanner{width:min(960px,100%);flex:0 0 auto;margin:0 auto}
+#roomCard #timerWrap{margin-top:clamp(3px,.7dvh,9px)}
+#roomCard #hintBanner{padding:6px 0;margin-top:clamp(3px,.7dvh,9px)}
+.claimcard{position:relative;padding:14px 18px 6px;min-width:92px;text-align:center}
+.claimcard small.curlabel{position:absolute;top:4px;left:10px;display:block}
 </style></head><body><main>
 <div class="top"><div class="topbtns"><button id="tTitle" class="pillbtn"></button><button id="lobbyBtn" class="pillbtn"></button><button id="shareBtn" class="pillbtn"></button></div>
 <div class="topbtns"><button id="howBtn" aria-label="How to play">?</button><button id="langBtn" class="pillbtn">EN</button></div></div>
@@ -218,7 +224,7 @@ en:{title:'Bluffing',lobby:'Lobby',share:'Share',copied:'Link copied',rematch:'P
 const t=()=>T[lang];
 const myId='p_'+Math.random().toString(36).slice(2,9);
 let mode=null,client=null,roomId=null,password=null,isHost=false,hostId=null,roomName='';
-const VERSION='v20261228r';
+const VERSION='v20261228s';
 let lobbyPlayers=[],started=false,rooms={},pinnedRooms={},annTimer=null,seq=0,seen=new Set();
 let lastSeen={},lobbySeq=0,lastLobbySeq=0,pingTimer=null,joinTrials=[],joinTrialPwd=null,joinTrialTimer=null,lastHostSeen=0;const pendingAcks=new Map();
 let FG=null,V=null,selectedCard=null,lastFxKey='',lastBannerKey='',winDelayGid='',winShowAt=0,prevTurn=null,soundOn=localStorage.getItem('chuiniu-sound')!=='0',audioCtx=null,lastTickSec=-1,claimSel='10',winDismissed=null,pendingJoin=null,lastWinnerName='';
@@ -418,7 +424,7 @@ function renderSquare(){const pos=['bottom','left','top','right'];
   html+='<div class="seat '+pos[i]+(isTurn?' turn':'')+(isPassed?' passed':'')+'"><div class="stackpile" role="img" aria-label="'+esc(pname(p))+'">'+backs(V?n:1)+'</div><div class="who'+(p===myId?' meName':'')+'"'+(p===myId?' id="meName" title="'+esc(t().nameAsk)+'"':'')+'>'+esc(pname(p))+'</div>'
    +(isLast?'<span class="tag last">'+t().justPlayed+'</span>':'')+(isPassed?'<span class="tag pass">'+t().passedTag+'</span>':'')+'</div>'}
  const tc=V?V.tableCount:0,dc=V?V.discard:0;
- html+='<div class="centerpile"><div class="claimcard"><small>'+t().cur+'</small><b>'+(V&&V.claim?V.claim:t().anyRank)+'</b><small>'+t().onTable(tc)+'</small></div>'
+ html+='<div class="centerpile"><div class="claimcard"><small class="curlabel">'+t().cur+'</small><b>'+(V&&V.claim?V.claim:t().anyRank)+'</b></div>'
   +'<div class="stackpile" role="img" aria-label="'+t().table+'">'+backs(tc)+'</div><div class="cap">'+t().table+'</div>'
   +'<div class="discwrap"><div class="stackpile discpile" role="img" aria-label="'+t().discard+'">'+backs(dc)+'</div><div class="cap">'+t().discard+'</div></div></div>';
  $('squareTable').innerHTML=html;
@@ -659,8 +665,7 @@ function leaveRoom(silent,keepTrials){
  if(!silent){mode=null;log(t().leftRoom);renderLobby();render()}}
 $('leave').onclick=()=>leaveRoom(false);
 $('langBtn').onclick=()=>{lang=lang==='zh'?'en':'zh';localStorage.setItem('chuiniu-lang',lang);applyLang()};
-(function initUi(){const top2=document.createElement('div');top2.className='top2';
- const tw=$('timerWrap'),hb=$('hintBanner');hb.parentNode.insertBefore(top2,hb);top2.appendChild(tw);top2.appendChild(hb);
+(function initUi(){
  const outer=document.createElement('div');outer.className='tableOuter';
  const tbl=$('squareTable');tbl.parentNode.insertBefore(outer,tbl);outer.appendChild(tbl);
  const fx=document.createElement('div');fx.id='fxLayer';outer.appendChild(fx);
