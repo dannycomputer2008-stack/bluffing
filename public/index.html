@@ -235,6 +235,30 @@ body:has(#roomCard:not([style*="none"])) .top{flex:0 0 auto;margin-bottom:8px}
  #roomCard .playing{width:clamp(80px,9dvh,96px);font-size:48px}
  #roomCard .hand[data-many="1"] .playing{width:clamp(60px,6.8dvh,72px)}
 }
+/* v20261229x: desktop fix — center/discard/seat backs back to normal poker size+ratio, piles never wrap/overflow table; hand one row fully visible; bottom buttons fully on one screen. Table/banner alignment kept, buttons unchanged, phone unchanged */
+@media(min-width:900px){
+ #roomCard{--colW:min(820px,100%,calc(100dvh - 472px))}
+ .centerpile{width:46%}
+ .stackpile{flex-wrap:nowrap;overflow:hidden}
+ #roomCard .mini-back{width:7cqw;height:10cqw;margin-left:-5.6cqw}
+ #roomCard .mini-back:first-child{margin-left:0}
+ #roomCard .centerpile .mini-back{width:7.5cqw;height:10.5cqw;margin-left:-6cqw}
+ #roomCard .centerpile .mini-back:first-child{margin-left:0}
+ #roomCard .centerpile .discpile .mini-back{width:6cqw;height:8.5cqw;margin-left:-4.8cqw}
+ #roomCard .centerpile .discpile .mini-back:first-child{margin-left:0}
+ .centerpile .cap{font-size:13px}
+ #roomCard .controls{height:clamp(216px,30dvh,260px);grid-template-rows:minmax(0,1fr) 42px 60px;gap:4px}
+ #roomCard .hand{flex-wrap:nowrap;overflow:visible;padding-top:10px}
+ #roomCard .playing{width:clamp(52px,min(7dvh,8.4vw),76px);font-size:clamp(30px,3.8dvh,42px)}
+ #roomCard .hand[data-many="1"] .playing{width:clamp(40px,min(5.2dvh,4.4vw),58px);margin-left:-10px}
+ #roomCard .hand[data-many="1"] .playing:first-child{margin-left:0}
+}
+@media(min-width:900px) and (min-height:900px){
+ #roomCard{--colW:min(880px,100%,calc(100dvh - 524px))}
+ #roomCard .controls{height:clamp(260px,32dvh,300px);grid-template-rows:minmax(0,1fr) 48px 68px}
+ #roomCard .playing{width:clamp(68px,min(8.4dvh,8.4vw),88px);font-size:44px}
+ #roomCard .hand[data-many="1"] .playing{width:clamp(50px,min(6.4dvh,4.2vw),66px)}
+}
 </style></head><body><main>
 <div class="top"><div class="topbtns"><button id="tTitle" class="pillbtn"></button><button id="lobbyBtn" class="pillbtn"></button><button id="shareBtn" class="pillbtn"></button></div>
 <div class="topbtns"><button id="howBtn" aria-label="How to play">?</button><button id="langBtn" class="pillbtn">EN</button></div></div>
@@ -282,7 +306,7 @@ en:{title:'Bluffing',lobby:'Lobby',share:'Share',copied:'Link copied',rematch:'P
 const t=()=>T[lang];
 const myId='p_'+Math.random().toString(36).slice(2,9);
 let mode=null,client=null,roomId=null,password=null,isHost=false,hostId=null,roomName='';
-const VERSION='v20261229w';
+const VERSION='v20261229x';
 let lobbyPlayers=[],started=false,rooms={},pinnedRooms={},annTimer=null,seq=0,seen=new Set();
 let lastSeen={},lobbySeq=0,lastLobbySeq=0,pingTimer=null,joinTrials=[],joinTrialPwd=null,joinTrialTimer=null,lastHostSeen=0;const pendingAcks=new Map();
 let FG=null,V=null,selectedCard=null,lastFxKey='',lastBannerKey='',winDelayGid='',winShowAt=0,prevTurn=null,soundOn=localStorage.getItem('chuiniu-sound')!=='0',audioCtx=null,lastTickSec=-1,claimSel='10',winDismissed=null,pendingJoin=null,lastWinnerName='';
