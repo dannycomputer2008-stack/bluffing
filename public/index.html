@@ -282,6 +282,12 @@ body:has(#roomCard:not([style*="none"])) .top{flex:0 0 auto;margin-bottom:8px}
  #roomCard:has(.hand[data-many="1"]) .tableOuter{width:min(100%,36dvh)}
  #roomCard:has(.hand[data-many="1"]) .controls{height:clamp(240px,34dvh,320px)}
 }
+/* v20261229z: hand cards show ONE rank only (center rank+suit); corner badge removed so many-card hands never show two overlapping numbers. Buttons/table alignment/rules/protocol unchanged */
+#roomCard .playing small{display:none}
+#roomCard .playing{font-size:min(32px,calc(50cqw/var(--n,10)))}
+@media(min-width:900px){#roomCard .playing{font-size:min(42px,calc(50cqw/var(--n,10)))}}
+@media(min-width:900px) and (min-height:900px){#roomCard .playing{font-size:min(44px,calc(50cqw/var(--n,10)))}}
+@media(max-width:899px){#roomCard .hand[data-many="1"] .playing{font-size:min(28px,5cqw)}}
 </style></head><body><main>
 <div class="top"><div class="topbtns"><button id="tTitle" class="pillbtn"></button><button id="lobbyBtn" class="pillbtn"></button><button id="shareBtn" class="pillbtn"></button></div>
 <div class="topbtns"><button id="howBtn" aria-label="How to play">?</button><button id="langBtn" class="pillbtn">EN</button></div></div>
@@ -329,7 +335,7 @@ en:{title:'Bluffing',lobby:'Lobby',share:'Share',copied:'Link copied',rematch:'P
 const t=()=>T[lang];
 const myId='p_'+Math.random().toString(36).slice(2,9);
 let mode=null,client=null,roomId=null,password=null,isHost=false,hostId=null,roomName='';
-const VERSION='v20261229y';
+const VERSION='v20261229z';
 let lobbyPlayers=[],started=false,rooms={},pinnedRooms={},annTimer=null,seq=0,seen=new Set();
 let lastSeen={},lobbySeq=0,lastLobbySeq=0,pingTimer=null,joinTrials=[],joinTrialPwd=null,joinTrialTimer=null,lastHostSeen=0;const pendingAcks=new Map();
 let FG=null,V=null,selectedCard=null,lastFxKey='',lastBannerKey='',winDelayGid='',winShowAt=0,prevTurn=null,soundOn=localStorage.getItem('chuiniu-sound')!=='0',audioCtx=null,lastTickSec=-1,claimSel='10',winDismissed=null,pendingJoin=null,lastWinnerName='';
@@ -556,7 +562,7 @@ function render(){const inRoom=!!roomId||mode==='solo';
  if(selectedCard&&!myHand.includes(selectedCard))selectedCard=null;
  $('hand').dataset.many=myHand.length>10?'1':'';$('hand').style.setProperty('--n',Math.max(1,myHand.length));
  $('hand').innerHTML=myHand.map(c=>{const r=rankOf(c),su=suitOf(c),red=su==='♥'||su==='♦'||c==='JokerR';
-  return '<div class="playing '+(r==='Joker'?'joker ':'')+(red?'red':'')+(c===selectedCard?' sel':'')+'" data-c="'+esc(c)+'"><small>'+(r==='Joker'?'★':r+su)+'</small>'+(r==='Joker'?'🃏':r+'<span style="font-size:.65em">'+su+'</span>')+'</div>'}).join('');
+  return '<div class="playing '+(r==='Joker'?'joker ':'')+(red?'red':'')+(c===selectedCard?' sel':'')+'" data-c="'+esc(c)+'">'+(r==='Joker'?'🃏':r+'<span style="font-size:.65em">'+su+'</span>')+'</div>'}).join('');
  document.querySelectorAll('#hand .playing').forEach(el=>el.onclick=()=>{selectedCard=selectedCard===el.dataset.c?null:el.dataset.c;render()});
  $('claims').innerHTML=RANKS.map(r=>'<button class="'+((V.claim||claimSel)===r?'':'alt')+'" data-r="'+r+'" '+(V.phase!=='lead'||V.turn!==myId?'disabled':'')+'>'+t().claim(r)+'</button>').join('');
  document.querySelectorAll('#claims button').forEach(b=>b.onclick=()=>{claimSel=b.dataset.r;render()});
