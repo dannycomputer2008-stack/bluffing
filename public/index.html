@@ -4,22 +4,22 @@
 <title>吹牛</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
-AI AGENTS: Bluffing (吹牛), 2-4 player bluffing card game. Home = room list + New room. Create: room name + 4-digit password (ask host, do not guess). In room: table only.
+AI AGENTS: Bluffing (吹牛), 2-4 player bluffing card game. Home = room list + New room. Create: room name + 4-digit password, or leave password blank for a PUBLIC room anyone can join (directory announcement pub:1, join directly, no code). Private room: ask host, do not guess. Public rooms use the fixed public identifier '__public__' as pwd inside the same encrypted hello (ECDH+AES-GCM, no plaintext downgrade). In room: table only.
 Play via window.ChuiniuAI.state()/act(cmd) or MQTT wss://broker.emqx.io:8084/mqtt
 Directory: chuiniu/rooms/v2  Room: chuiniu/room/<roomId>
 PRIVACY (v20261228e): host is authoritative. State sent to each guest is ONLY their own view {myHand, counts, tableCount, discard, claim, phase, turn, lastBy, passed, winner, deadline, msg} — never other hands or face-down table cards. Revealed card is published only on challenge.
 Encryption (v20261228q): directory announcement {room,rn,host,count,started,ver,hp,ts} — no password hash is published; hp = host ECDH P-256 public JWK. Clients pin the first host/hp seen for a room id and ignore later announcements that change them. Guest: generate ECDH P-256 keypair, derive AES-GCM-256 key with hp, publish QoS1 to chuiniu/room/<roomId>:
-  hello {type:'hello',from,room,pub:<your public JWK>,enc:AES-GCM({pwd,name})} -> host verifies password BEFORE caching your key, replies encrypted {type:'welcome',to,enc:{players,names,started,host,rn,lobbySeq,ver}} + encrypted lobby + encrypted {type:'state',to,enc:view}. No welcome in 2s: resend hello. join(pwd) tries unstarted rooms newest-first (hello/reject) since no password hash is published.
+  hello {type:'hello',from,room,pub:<your public JWK>,enc:AES-GCM({pwd,name})} -> host verifies password BEFORE caching your key, replies encrypted {type:'welcome',to,enc:{players,names,started,host,rn,lobbySeq,ver}} + encrypted lobby + encrypted {type:'state',to,enc:view}. No welcome in 2s: resend hello. join(pwd) tries unstarted private rooms newest-first (hello/reject) since no password hash is published; join() / join('public') joins public rooms (pub:1) only.
   play {type:'actReq',from,room,enc:AES-GCM({act:{id:'unique',kind:'play'|'pass'|'challenge',card:'J♠' (or 'J'),claim:'J',anchor:{gid,seq,lastBy,tableCount,phase,claim}}}})} -> host replies encrypted {type:'ack',to,enc:{actId,ok,error}} + encrypted state (view includes gid+seq+timeoutBy; ignore seq <= last for same gid). Anchor must match current state or the act is rejected as stale (delayed challenge cannot flip a later card). Plaintext actReq/name/leave/ping is rejected/ignored. Guests send encrypted {type:'ping',enc:{}} every 5s; host removes a player silent >20s (hand to discard pile, turn skipped, last remaining player wins). Authenticated encrypted leave removes the player the same way, even mid-game. Host leaving sends encrypted hostLeft and ends the game.
   enc = {iv:base64(12 bytes),ct:base64(ciphertext of JSON)}. Node: crypto.createECDH('prime256v1') / webcrypto subtle ECDH+AES-GCM both work.
-In-page: ChuiniuAI.help()/status()/setName(n)/create(pwd,roomName)/join(pwd)/start()/state()/act('play J♠ J'|'pass'|'challenge') — act() is async and resolves with the host ack (lead play must include claim). state() likewise only shows your own hand. status().connected true + event 'chuiniu-ready' = connected. Each turn 10s; timeout auto-plays/passes (a pass that completes all-pass auto-discards the table).
+In-page: ChuiniuAI.help()/status()/setName(n)/create(pwd,roomName) [blank pwd = public room]/join(pwd) [blank/'public' = public room]/start()/state()/act('play J♠ J'|'pass'|'challenge') — act() is async and resolves with the host ack (lead play must include claim). state() likewise only shows your own hand. status().connected true + event 'chuiniu-ready' = connected. Each turn 10s; timeout auto-plays/passes (a pass that completes all-pass auto-discards the table).
 Rules: 22 cards (10,J,Q,K,A in 4 suits ♠♥♣♦ + red/black Joker), dealt evenly, remainder discarded (2p:10ea/2off, 3p:7ea/1off, 4p:5ea/2off).
 Turn rotates. Lead plays 1 face-down claiming a rank; next players may pass, add same claim, or challenge.
 GRAB-CHALLENGE: ANY player except the last player may challenge anytime while cards are on table, skipping turn order; first flip counts. Only challenging can be grabbed.
 Discarding is passive, not a button: once everyone else believes and passes, the table is automatically discarded and whoever played the top table card leads next with any rank. Adding a card instead of passing keeps the round going. Liar takes table; wrong challenger takes table. Joker wild. Playing your last card does not win yet: opponents may still challenge it — if it is false you take the table and play continues; if it is true, or everyone passes/times out without challenging, you win (only one winner). No adding on top of a last card until it is resolved. Hand counts public.
 window.ChuiniuAI.invite() returns shareable invite.
 -->
-<meta name="chuiniu-ai" content="Bluffing 吹牛 2-4p; window.ChuiniuAI.state()/act(); MQTT wss://broker.emqx.io:8084/mqtt; ask host for room password; hands private (ECDH+AES-GCM per player)">
+<meta name="chuiniu-ai" content="Bluffing 吹牛 2-4p; window.ChuiniuAI.state()/act(); MQTT wss://broker.emqx.io:8084/mqtt; public rooms (pub:1) need no password, private rooms ask host; hands private (ECDH+AES-GCM per player)">
 <script type="application/json">{"game":"Bluffing","zh":"吹牛","players":"2-4","api":"window.ChuiniuAI","mqtt":"wss://broker.emqx.io:8084/mqtt","directory":"chuiniu/rooms/v2","roomTopic":"chuiniu/room/<roomId>","grabChallenge":true,"privateHands":true}</script>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
@@ -177,6 +177,37 @@ body:has(#roomCard:not([style*="none"])) .top{flex:0 0 auto;margin-bottom:8px}
 #roomCard{padding-top:clamp(22px,3.2dvh,34px)}
 @media(max-height:700px){#roomCard{padding-top:18px}}
 @media(max-height:640px){#roomCard{padding-top:15px}}
+
+/* v20261229v: desktop wide-screen bigger cards/buttons (phone unchanged), still one screen */
+@media(min-width:900px){
+ #roomCard{gap:8px;padding-top:16px}
+ #roomCard .roomline .big{font-size:17px}
+ #hintBanner{font-size:16px}
+ .tableOuter{width:min(680px,100%,40dvh)}
+ #roomCard .mini-back{width:10.5cqw;height:15.5cqw;margin-left:-8cqw}
+ #roomCard .mini-back:first-child{margin-left:0}
+ #roomCard .centerpile .mini-back{width:13cqw;height:19cqw;margin-left:-10cqw}
+ #roomCard .centerpile .mini-back:first-child{margin-left:0}
+ #roomCard .centerpile .discpile .mini-back{width:9cqw;height:13cqw;margin-left:-7cqw}
+ #roomCard .centerpile .discpile .mini-back:first-child{margin-left:0}
+ .seat .who{font-size:17px}
+ #roomCard .controls{height:clamp(238px,34dvh,340px);grid-template-rows:minmax(0,1fr) 42px 60px;gap:6px}
+ #roomCard .playing{width:clamp(58px,6.4vw,72px);font-size:clamp(30px,3.4vw,40px);border-radius:14px}
+ #roomCard .playing small{font-size:18px;top:6px;left:9px}
+ #roomCard .hand[data-many="1"] .playing{width:clamp(42px,4.6vw,56px);margin-left:-10px}
+ #roomCard .hand[data-many="1"] .playing:first-child{margin-left:0}
+ #roomCard #claims button{padding:8px 20px;font-size:16px;min-height:40px}
+ #roomCard #play,#roomCard #challenge,#roomCard #pass{min-height:60px;padding:13px 34px;font-size:19px}
+ #roomCard #start{padding:22px 72px;font-size:29px}
+}
+@media(min-width:900px) and (min-height:900px){
+ .tableOuter{width:min(720px,100%,44dvh)}
+ #roomCard .controls{height:36dvh;grid-template-rows:minmax(0,1fr) 48px 68px}
+ #roomCard .playing{width:clamp(72px,8.6dvh,88px);font-size:44px}
+ #roomCard .hand[data-many="1"] .playing{width:clamp(54px,6.4dvh,64px)}
+ #roomCard #play,#roomCard #challenge,#roomCard #pass{min-height:68px;padding:15px 40px;font-size:21px}
+ #roomCard #start{padding:26px 84px;font-size:32px}
+}
 </style></head><body><main>
 <div class="top"><div class="topbtns"><button id="tTitle" class="pillbtn"></button><button id="lobbyBtn" class="pillbtn"></button><button id="shareBtn" class="pillbtn"></button></div>
 <div class="topbtns"><button id="howBtn" aria-label="How to play">?</button><button id="langBtn" class="pillbtn">EN</button></div></div>
@@ -216,14 +247,15 @@ body:has(#roomCard:not([style*="none"])) .top{flex:0 0 auto;margin-bottom:8px}
 (()=>{ // IIFE: game state (incl. host's full state) is not reachable from console globals
 const RANKS=['10','J','Q','K','A'],SUITS=['♠','♥','♣','♦'], $=id=>document.getElementById(id);
 let lang=localStorage.getItem('chuiniu-lang')||'zh';
+const PUBLIC_PWD='__public__'; // v20261229v: blank password = public room, fixed public id inside encrypted hello
 const T={
-zh:{title:'吹牛',lobby:'大厅',share:'分享',copied:'链接已复制',rematch:'再来一局',waitRematch:'等房主再开一局…',pwd:'4位密码',roomNamePh:'房间名',newRoom:'＋新建房间',create:'建房',joinThis:'加入',solo:'单人练习',leave:'离开房间',start:'开始游戏',cancel:'取消',roomList:'房间列表',noRooms:'暂无在线房间，点「新建房间」或「单人练习」',roomLine:(n,c,s)=>n+' · '+c+'/4 人'+(s?' · 已开局':''),full:'已满',started:'已开局',joinAsk:n=>'加入「'+n+'」，输入密码：',lastWon:n=>'上一局'+n+'赢了',table:'桌面牌',discard:'弃牌堆',play:'扣牌出牌',challenge:'不信抢翻',pass:'信过',howTitle:'怎么玩',how:'<ol><li>2–4人，22张牌均分，余牌进弃牌堆。出完最后一张，没被拆穿，才算赢。只有一个人胜利。</li><li>领出者扣着出一张，报一个点数（10/J/Q/K/A）。这一轮只能报同一点。</li><li>轮到你时：信就过；或信并加一张同点扣牌；不信就翻开刚出的牌。</li><li>翻牌能抢：除刚出牌者外，任何人随时可抢翻，不用等轮到自己。</li><li>翻出不是所报点数，出牌者拿走桌面全部牌；是所报点数（Joker万能），翻牌者拿走桌面全部牌。</li><li>其他所有人都信并过后，桌面牌自动弃进弃牌堆（不用按按钮）；最上面那张是谁出的，下一回合就由谁领出报任意点。有人加牌则继续这一轮。</li></ol>',hint:'转圈回合；只有翻牌能抢。信并加牌：选牌后点「扣出」。你的手牌只有你能看到。',empty:'空',claim:r=>'报 '+r,curClaim:r=>'当前报：'+r,you:'你',player:n=>'玩家'+n,hostTag:'房主',won:n=>n+' 赢了 🎉',close:'关闭',leadMe:'轮到你领出',leadOp:n=>'等'+n+' 领出',respMe:r=>'报 '+r+'：信/加/抢翻？',respOp:n=>'等'+n+'（你可随时抢翻）',pickFirst:'先选一张手牌',needPwd:'密码须4位数字（或留空自动生成）',needJoinPwd:'密码须4位数字',soloInfo:'单人练习：你先领出',inRoom:(p,n)=>'房间密码 '+p+'，'+n+'/4 人',waitHost:'等房主开始…',waitPlayers:'等玩家加入（至少2人）…',finding:'正在加入房间…',notFound:'没找到这个密码的房间 / 密码不对',connErr:'连接出错：',oldRoom:'这个房间是旧版本，无法安全加入',played:(n,r)=>n+'扣出一张，报 '+r,passed:n=>n+'信了，过',discarded:l=>'大家都信了，桌面自动弃掉，'+l+'领出',revealed:(n,c,r,truth,taker,cnt)=>n+'抢翻：是 '+c+'，报 '+r+'，'+(truth?'没说谎':'说谎了')+'，'+taker+'拿走 '+cnt+' 张',dealt:(n,per,off)=>n+'人开局，每人'+per+'张，弃'+off+'张',leftRoom:'已离开房间',namePh:'你的名字',nameAsk:'你的名字（点桌上自己的名字可改）：',aiOn:'AI接口：已接通 ✓',aiOff:'AI接口：未接通',timeout:n=>n+'超时，自动处理',defaultRoom:'吹牛房间',leftGame:n=>n+'离开了游戏',dropped:n=>n+'掉线，已移除',hostLeft:'房主离开，本局结束',removed:'你已离开或被移除，本局结束',oldVer:'旧版',cur:'当前报',anyRank:'任意点',onTable:n=>'桌上 '+n+' 张',justPlayed:'刚出',passedTag:'过',truth:'是真的',lie:'说谎！',slow:'慢了一步',sound:'音效'},
-en:{title:'Bluffing',lobby:'Lobby',share:'Share',copied:'Link copied',rematch:'Play again',waitRematch:'Waiting for host to start again…',pwd:'4-digit code',roomNamePh:'Room name',newRoom:'+ New room',create:'Create',joinThis:'Join',solo:'Solo practice',leave:'Leave room',start:'Start game',cancel:'Cancel',roomList:'Rooms',noRooms:'No rooms online — tap “New room” or “Solo practice”',roomLine:(n,c,s)=>n+' · '+c+'/4'+(s?' · started':''),full:'Full',started:'Started',joinAsk:n=>'Join "'+n+'", enter code:',lastWon:n=>'Last game: '+n+' won',table:'Table cards',discard:'Discard pile',play:'Play face-down',challenge:'Challenge!',pass:'Believe, pass',howTitle:'How to play',how:'<ol><li>2–4 players. 22 cards dealt evenly; leftovers go to the discard pile. Play your last card and do not get caught to win. Only one winner.</li><li>The leader plays one card face-down and claims a rank (10/J/Q/K/A). That rank stays for the round.</li><li>On your turn: believe and pass, believe and add a face-down card of the same rank, or challenge by flipping the last card.</li><li>Challenges can be grabbed: anyone except the last player may flip anytime.</li><li>If the card is not the claimed rank, the player takes all table cards. If it matches (Joker is wild), the challenger takes them all.</li><li>Once everyone else believes and passes, the table cards are automatically discarded (no button); whoever played the top table card leads the next round with any rank. Adding a card keeps the round going.</li></ol>',hint:'Turns rotate; only challenging can be grabbed. To add: select a card, then Play. Only you can see your hand.',empty:'Empty',claim:r=>'Claim '+r,curClaim:r=>'Claim: '+r,you:'You',player:n=>'Player '+n,hostTag:'host',won:n=>n+' won 🎉',close:'Close',leadMe:'Your lead',leadOp:n=>'Waiting for '+n+' to lead',respMe:r=>'Claim '+r+': believe / add / grab-challenge?',respOp:n=>'Waiting for '+n+' (you may grab-challenge anytime)',pickFirst:'Select a card first',needPwd:'Code must be 4 digits (or blank = auto)',needJoinPwd:'Code must be 4 digits',soloInfo:'Solo practice: you lead',inRoom:(p,n)=>'Room code '+p+', '+n+'/4 players',waitHost:'Waiting for host to start…',waitPlayers:'Waiting for players (need 2+)…',finding:'Joining room…',notFound:'No room with that code / wrong code',connErr:'Connection error: ',oldRoom:'That room runs an old version; cannot join securely',played:(n,r)=>n+' played face-down, claiming '+r,passed:n=>n+' believed, pass',discarded:l=>'Everyone believed — table auto-discarded; '+l+' leads',revealed:(n,c,r,truth,taker,cnt)=>n+' grab-flipped: '+c+', claimed '+r+' — '+(truth?'truth':'lie')+', '+taker+' takes '+cnt,dealt:(n,per,off)=>n+' players, '+per+' cards each, '+off+' discarded',leftRoom:'Left the room',namePh:'Your name',nameAsk:'Your name (tap your name at the table to change it):',aiOn:'AI interface: connected ✓',aiOff:'AI interface: not connected',timeout:n=>n+' timed out, auto-played',defaultRoom:'Bluffing room',leftGame:n=>n+' left the game',dropped:n=>n+' disconnected and was removed',hostLeft:'Host left — game ended',removed:'You left or were removed — game ended',oldVer:'old version',cur:'Claim',anyRank:'Any rank',onTable:n=>n+' on table',justPlayed:'just played',passedTag:'passed',truth:'Truth',lie:'Lie!',slow:'Too slow',sound:'Sound'}
+zh:{title:'吹牛',lobby:'大厅',share:'分享',copied:'链接已复制',rematch:'再来一局',waitRematch:'等房主再开一局…',pwd:'密码（留空=公开房）',roomNamePh:'房间名',newRoom:'＋新建房间',create:'建房',joinThis:'加入',solo:'单人练习',leave:'离开房间',start:'开始游戏',cancel:'取消',roomList:'房间列表',noRooms:'暂无在线房间，点「新建房间」或「单人练习」',roomLine:(n,c,s)=>n+' · '+c+'/4 人'+(s?' · 已开局':''),full:'已满',started:'已开局',joinAsk:n=>'加入「'+n+'」，输入密码：',lastWon:n=>'上一局'+n+'赢了',table:'桌面牌',discard:'弃牌堆',play:'扣牌出牌',challenge:'不信抢翻',pass:'信过',howTitle:'怎么玩',how:'<ol><li>扣一张牌，报一个点，可以撒谎。</li><li>别人信就过，不信就翻，翻错的人拿走桌上全部牌。</li><li>大家都信，桌上牌扔掉。</li><li>出完最后一张没被抓，你赢。Joker算任何点。</li></ol><p>补充：翻牌可以抢，不用等轮到你；信也可以加一张同点扣牌。</p>',hint:'转圈回合；只有翻牌能抢。信并加牌：选牌后点「扣出」。你的手牌只有你能看到。',empty:'空',claim:r=>'报 '+r,curClaim:r=>'当前报：'+r,you:'你',player:n=>'玩家'+n,hostTag:'房主',won:n=>n+' 赢了 🎉',close:'关闭',leadMe:'轮到你领出',leadOp:n=>'等'+n+' 领出',respMe:r=>'报 '+r+'：信/加/抢翻？',respOp:n=>'等'+n+'（你可随时抢翻）',pickFirst:'先选一张手牌',needPwd:'密码须4位数字（或留空建公开房）',publicRoom:'公开房',publicInfo:'公开房（无密码）',needJoinPwd:'密码须4位数字',soloInfo:'单人练习：你先领出',inRoom:(p,n)=>(p===PUBLIC_PWD?'公开房（无密码）':'房间密码 '+p)+'，'+n+'/4 人',waitHost:'等房主开始…',waitPlayers:'等玩家加入（至少2人）…',finding:'正在加入房间…',notFound:'没找到这个密码的房间 / 密码不对',connErr:'连接出错：',oldRoom:'这个房间是旧版本，无法安全加入',played:(n,r)=>n+'扣出一张，报 '+r,passed:n=>n+'信了，过',discarded:l=>'大家都信了，桌面自动弃掉，'+l+'领出',revealed:(n,c,r,truth,taker,cnt)=>n+'抢翻：是 '+c+'，报 '+r+'，'+(truth?'没说谎':'说谎了')+'，'+taker+'拿走 '+cnt+' 张',dealt:(n,per,off)=>n+'人开局，每人'+per+'张，弃'+off+'张',leftRoom:'已离开房间',namePh:'你的名字',nameAsk:'你的名字（点桌上自己的名字可改）：',aiOn:'AI接口：已接通 ✓',aiOff:'AI接口：未接通',timeout:n=>n+'超时，自动处理',defaultRoom:'吹牛房间',leftGame:n=>n+'离开了游戏',dropped:n=>n+'掉线，已移除',hostLeft:'房主离开，本局结束',removed:'你已离开或被移除，本局结束',oldVer:'旧版',cur:'当前报',anyRank:'任意点',onTable:n=>'桌上 '+n+' 张',justPlayed:'刚出',passedTag:'过',truth:'是真的',lie:'说谎！',slow:'慢了一步',sound:'音效'},
+en:{title:'Bluffing',lobby:'Lobby',share:'Share',copied:'Link copied',rematch:'Play again',waitRematch:'Waiting for host to start again…',pwd:'Code (blank = public)',roomNamePh:'Room name',newRoom:'+ New room',create:'Create',joinThis:'Join',solo:'Solo practice',leave:'Leave room',start:'Start game',cancel:'Cancel',roomList:'Rooms',noRooms:'No rooms online — tap “New room” or “Solo practice”',roomLine:(n,c,s)=>n+' · '+c+'/4'+(s?' · started':''),full:'Full',started:'Started',joinAsk:n=>'Join "'+n+'", enter code:',lastWon:n=>'Last game: '+n+' won',table:'Table cards',discard:'Discard pile',play:'Play face-down',challenge:'Challenge!',pass:'Believe, pass',howTitle:'How to play',how:'<ol><li>Play one card face-down and claim a rank. You may lie.</li><li>Others believe and pass, or challenge and flip it. Whoever is wrong takes all the table cards.</li><li>If everyone believes, the table cards are thrown away.</li><li>Play your last card and do not get caught to win. Joker is wild.</li></ol><p>Extra: anyone may grab-challenge anytime; believing players may also add a face-down card of the same rank.</p>',hint:'Turns rotate; only challenging can be grabbed. To add: select a card, then Play. Only you can see your hand.',empty:'Empty',claim:r=>'Claim '+r,curClaim:r=>'Claim: '+r,you:'You',player:n=>'Player '+n,hostTag:'host',won:n=>n+' won 🎉',close:'Close',leadMe:'Your lead',leadOp:n=>'Waiting for '+n+' to lead',respMe:r=>'Claim '+r+': believe / add / grab-challenge?',respOp:n=>'Waiting for '+n+' (you may grab-challenge anytime)',pickFirst:'Select a card first',needPwd:'Code must be 4 digits (or blank for a public room)',publicRoom:'Public',publicInfo:'Public room (no code)',needJoinPwd:'Code must be 4 digits',soloInfo:'Solo practice: you lead',inRoom:(p,n)=>(p===PUBLIC_PWD?'Public room (no code)':'Room code '+p)+', '+n+'/4 players',waitHost:'Waiting for host to start…',waitPlayers:'Waiting for players (need 2+)…',finding:'Joining room…',notFound:'No room with that code / wrong code',connErr:'Connection error: ',oldRoom:'That room runs an old version; cannot join securely',played:(n,r)=>n+' played face-down, claiming '+r,passed:n=>n+' believed, pass',discarded:l=>'Everyone believed — table auto-discarded; '+l+' leads',revealed:(n,c,r,truth,taker,cnt)=>n+' grab-flipped: '+c+', claimed '+r+' — '+(truth?'truth':'lie')+', '+taker+' takes '+cnt,dealt:(n,per,off)=>n+' players, '+per+' cards each, '+off+' discarded',leftRoom:'Left the room',namePh:'Your name',nameAsk:'Your name (tap your name at the table to change it):',aiOn:'AI interface: connected ✓',aiOff:'AI interface: not connected',timeout:n=>n+' timed out, auto-played',defaultRoom:'Bluffing room',leftGame:n=>n+' left the game',dropped:n=>n+' disconnected and was removed',hostLeft:'Host left — game ended',removed:'You left or were removed — game ended',oldVer:'old version',cur:'Claim',anyRank:'Any rank',onTable:n=>n+' on table',justPlayed:'just played',passedTag:'passed',truth:'Truth',lie:'Lie!',slow:'Too slow',sound:'Sound'}
 };
 const t=()=>T[lang];
 const myId='p_'+Math.random().toString(36).slice(2,9);
 let mode=null,client=null,roomId=null,password=null,isHost=false,hostId=null,roomName='';
-const VERSION='v20261228u';
+const VERSION='v20261229v';
 let lobbyPlayers=[],started=false,rooms={},pinnedRooms={},annTimer=null,seq=0,seen=new Set();
 let lastSeen={},lobbySeq=0,lastLobbySeq=0,pingTimer=null,joinTrials=[],joinTrialPwd=null,joinTrialTimer=null,lastHostSeen=0;const pendingAcks=new Map();
 let FG=null,V=null,selectedCard=null,lastFxKey='',lastBannerKey='',winDelayGid='',winShowAt=0,prevTurn=null,soundOn=localStorage.getItem('chuiniu-sound')!=='0',audioCtx=null,lastTickSec=-1,claimSel='10',winDismissed=null,pendingJoin=null,lastWinnerName='';
@@ -470,9 +502,10 @@ function renderRooms(){const now=Date.now();
  Object.keys(rooms).forEach(k=>{if(now-rooms[k].ts>12000)delete rooms[k]});
  const list=Object.values(rooms).sort((a,b)=>b.ts-a.ts);
  const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- $('roomList').innerHTML=list.length?list.map(r=>'<div class="roomrow"><span>'+esc(r.rn||('Room '+r.room.slice(2,8)))+' · '+esc(r.ver||t().oldVer)+(r.started?' · '+t().started:'')+'</span><span class="rc">'+r.count+'/4</span><span class="rp">🔒</span><span class="ro"><button class="alt" data-room="'+r.room+'" '+((r.count>=4||r.started)?'disabled':'')+'>'+(r.started?t().started:r.count>=4?t().full:t().joinThis)+'</button></span></div>').join(''):'<div class="roomempty">'+t().noRooms+'</div>';
+ $('roomList').innerHTML=list.length?list.map(r=>'<div class="roomrow"><span>'+esc(r.rn||('Room '+r.room.slice(2,8)))+' · '+esc(r.ver||t().oldVer)+(r.started?' · '+t().started:'')+'</span><span class="rc">'+r.count+'/4</span><span class="rp">'+(r.pub?t().publicRoom:'🔒')+'</span><span class="ro"><button class="alt" data-room="'+r.room+'" '+((r.count>=4||r.started)?'disabled':'')+'>'+(r.started?t().started:r.count>=4?t().full:t().joinThis)+'</button></span></div>').join(''):'<div class="roomempty">'+t().noRooms+'</div>';
  document.querySelectorAll('#roomList button[data-room]').forEach(b=>b.onclick=()=>{pendingJoin=b.dataset.room;
-  const r=rooms[pendingJoin];$('joinInfo').textContent=t().joinAsk(r?(r.rn||r.room):pendingJoin);
+  const r=rooms[pendingJoin];if(r&&r.pub){joinRoom(pendingJoin,PUBLIC_PWD);return} // public room: join directly, no code prompt
+  $('joinInfo').textContent=t().joinAsk(r?(r.rn||r.room):pendingJoin);
   $('joinForm').style.display='';$('createForm').style.display='none';$('joinPwd').focus()})}
 function applyLang(){document.documentElement.lang=lang==='zh'?'zh-CN':'en';$('langBtn').textContent=lang==='zh'?'EN':'中文';
  document.title=t().title;$('tTitle').innerHTML=t().title+'<span class="dot"></span>';$('lobbyBtn').textContent=t().lobby;$('shareBtn').textContent=t().share;
@@ -538,8 +571,8 @@ function connect(cb){if(client){if(client.connected)cb();else client.once('conne
   try{
   if(topic==='chuiniu/rooms/v2'){if(m.room&&m.room!==roomId){
     const pin=pinnedRooms[m.room],hp=JSON.stringify(m.hp||null);
-    if(pin&&(pin.host!==m.host||pin.hp!==hp))return; // announcement cannot swap host/key for a known room
-    if(!pin)pinnedRooms[m.room]={host:m.host,hp};
+    if(pin&&(pin.host!==m.host||pin.hp!==hp||!!pin.pub!==!!m.pub))return; // announcement cannot swap host/key for a known room
+    if(!pin)pinnedRooms[m.room]={host:m.host,hp,pub:!!m.pub};
     rooms[m.room]=m;renderRooms()}return}
   if(!roomId||m.room!==roomId||m.from===myId)return;
   if((m.type==='hello'||m.type==='sync')&&isHost){
@@ -607,7 +640,7 @@ function connect(cb){if(client){if(client.connected)cb();else client.once('conne
  client.on('error',e=>log(t().connErr+e.message))}
 function pwdHash(p){let h=5381;for(const c of String(p))h=((h<<5)+h+c.charCodeAt(0))>>>0;return h.toString(36)}
 function announce(){if(!isHost||!client||!roomId)return;
- client.publish('chuiniu/rooms/v2',JSON.stringify({room:roomId,rn:roomName,host:myId,count:lobbyPlayers.length,started,ver:VERSION,hp:hostPub,ts:Date.now()}))} // no ph: 4-digit hash is enumerable
+ client.publish('chuiniu/rooms/v2',JSON.stringify({room:roomId,rn:roomName,host:myId,count:lobbyPlayers.length,started,ver:VERSION,pub:password===PUBLIC_PWD?1:0,hp:hostPub,ts:Date.now()}))} // no ph: 4-digit hash is enumerable
 $('newRoom').onclick=()=>{$('createForm').style.display='';$('joinForm').style.display='none';$('roomNameIn').focus()};
 $('cancelCreate').onclick=()=>{$('createForm').style.display='none'};
 $('cancelJoin').onclick=()=>{$('joinForm').style.display='none';pendingJoin=null};
@@ -619,7 +652,7 @@ async function createRoom(rn,p){if(!subtle)return log(t().connErr+'WebCrypto una
   clearInterval(annTimer);annTimer=setInterval(()=>{announce();broadcastLobby();if(started)broadcastViews()},3000)});renderLobby();render()}
 $('create').onclick=()=>{let p=$('pwd').value.trim();
  if(p&&!/^\d{4}$/.test(p))return log(t().needPwd);
- if(!p)p=String(Math.floor(1000+Math.random()*9000));$('pwd').value=p;
+ if(!p)p=PUBLIC_PWD; // blank = public room anyone can join
  createRoom($('roomNameIn').value.trim().slice(0,24),p)};
 async function joinRoom(rid,p){const info=rooms[rid];
  if(!info||!info.hp)return log(t().oldRoom);
@@ -644,7 +677,7 @@ $('start').onclick=()=>{if(mode==='solo'){if(started&&!(V&&V.winner))return;star
  started=true;winDismissed=null;FG=newGame(lobbyPlayers.slice());refreshView();announce();broadcastLobby();broadcastViews();renderLobby();render()};
 $('lobbyBtn').onclick=()=>{if(roomId||mode==='solo')leaveRoom(false);window.scrollTo({top:0,behavior:'smooth'})};
 $('shareBtn').onclick=async()=>{const url=location.href.split('#')[0];
- const text=t().title+(roomId&&password?' · '+password:'')+' '+url;
+ const text=t().title+(roomId&&password?(password===PUBLIC_PWD?' · '+t().publicInfo:' · '+password):'')+' '+url;
  try{if(navigator.share){await navigator.share({title:t().title,text,url})}else{await navigator.clipboard.writeText(text);log(t().copied)}}catch(e){}};
 function leaveRoom(silent,keepTrials){
  const oldClient=client,oldRoom=roomId,wasHost=isHost,oldShared=sharedKey,
@@ -674,12 +707,13 @@ $('langBtn').onclick=()=>{lang=lang==='zh'?'en':'zh';localStorage.setItem('chuin
  $('howBtn').parentNode.insertBefore(sb,$('howBtn'))})();
 applyLang();connect(()=>renderRooms());
 window.ChuiniuAI={
- help(){return{connected:aiConnected,hint:aiConnected?'connected, you can play: state() then act(cmd)':'not connected: setName(n), then create(pwd,roomName) or join(pwd), wait status().connected, host start()',cmds:['setName(name)','create(pwd,roomName)','join(pwd)','start()','state()','act("play J♠ J")','act("pass")','act("challenge")','invite()'],privacy:'state() shows only your hand + counts; MQTT state/actReq are ECDH+AES-GCM encrypted per player (see head comment)'}},
- status(){return{connected:aiConnected,version:VERSION,mode,roomId,roomName,isHost,started,players:lobbyPlayers.slice(),names,lastAck,hint:this.help().hint}},
+ help(){return{connected:aiConnected,hint:aiConnected?'connected, you can play: state() then act(cmd)':'not connected: setName(n), then create(pwd,roomName) (blank pwd = public room) or join(pwd) (blank or public = public room), wait status().connected, host start()',cmds:['setName(name)','create(pwd,roomName) // blank pwd = public','join(pwd) // blank or "public" = public room','start()','state()','act("play J♠ J")','act("pass")','act("challenge")','invite()'],privacy:'state() shows only your hand + counts; MQTT state/actReq are ECDH+AES-GCM encrypted per player (see head comment)'}},
+ status(){return{connected:aiConnected,version:VERSION,mode,roomId,roomName,isHost,public:password===PUBLIC_PWD,started,players:lobbyPlayers.slice(),names,lastAck,hint:this.help().hint}},
  setName(n){setMyName(n);return this.status()},
- create(pwd,rn){let p=pwd?String(pwd):String(Math.floor(1000+Math.random()*9000));$('pwd').value=p;createRoom(rn||'',p);return this.status()},
- join(pwd){const p=String(pwd);connect(()=>{const tryJoin=()=>{
-   const cands=Object.values(rooms).filter(r=>!r.started&&r.count<4&&r.hp&&(!r.ph||r.ph===pwdHash(p)))
+ create(pwd,rn){let p=(pwd===undefined||pwd===null||pwd===''||pwd==='public')?PUBLIC_PWD:String(pwd);if(p!==PUBLIC_PWD)$('pwd').value=p;createRoom(rn||'',p);return this.status()},
+ join(pwd){const pubJoin=(pwd===undefined||pwd===null||pwd===''||pwd==='public');
+  const p=pubJoin?PUBLIC_PWD:String(pwd);connect(()=>{const tryJoin=()=>{
+   const cands=Object.values(rooms).filter(r=>!r.started&&r.count<4&&r.hp&&(pubJoin?!!r.pub:!r.pub&&(!r.ph||r.ph===pwdHash(p))))
     .sort((a,b)=>b.ts-a.ts); // newest first; no ph published, so try by hello/reject
    if(cands.length){joinTrialPwd=p;joinTrials=cands.slice(1).map(r=>r.room);joinRoom(cands[0].room,p)}
    else log(t().notFound)};
@@ -716,7 +750,7 @@ window.ChuiniuAI={
   else return{ok:false,error:'unknown cmd',legal:this.state().legal};
   const ack=await sendAction(act); // resolves with host ack, never a fake ok
   return Object.assign({},ack,{state:this.state()})},
- invite(){return 'Play Bluffing (吹牛) with me: open this page, pick my room from the list, ask host for the 4-digit password, use window.ChuiniuAI.state()/act() or MQTT (ECDH+AES-GCM, see page head comment). 2-4 players, grab-challenge anytime, hands private.'}};
+ invite(){return 'Play Bluffing (吹牛) with me: open this page, pick my room from the list (public rooms need no password; private rooms ask host for the 4-digit password), use window.ChuiniuAI.state()/act() or MQTT (ECDH+AES-GCM, see page head comment). 2-4 players, grab-challenge anytime, hands private.'}};
 window.JellyAI=window.ChuiniuAI;
 })();
 </script></body></html>
