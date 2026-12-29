@@ -8,11 +8,11 @@ AI AGENTS: Bluffing (吹牛), 2-4 player bluffing card game. Home = room list + 
 Play via window.ChuiniuAI.state()/act(cmd) or MQTT wss://broker.emqx.io:8084/mqtt
 Directory: chuiniu/rooms/v2  Room: chuiniu/room/<roomId>
 PRIVACY (v20261228e): host is authoritative. State sent to each guest is ONLY their own view {myHand, counts, tableCount, discard, claim, phase, turn, lastBy, passed, winner, deadline, msg} — never other hands or face-down table cards. Revealed card is published only on challenge.
-Encryption: directory announcement {room,rn,host,count,started,ph,hp,ts}; hp = host ECDH P-256 public JWK. Guest: generate ECDH P-256 keypair, derive AES-GCM-256 key with hp, publish QoS1 to chuiniu/room/<roomId>:
-  hello {type:'hello',from,room,pub:<your public JWK>,enc:AES-GCM({pwd,name})} -> host replies {type:'welcome',to,players,names,started,host} + lobby + encrypted {type:'state',to,enc:view}. No welcome in 2s: resend hello.
-  play {type:'actReq',from,room,enc:AES-GCM({act:{id:'unique',kind:'play'|'pass'|'challenge',card:'J♠' (or 'J'),claim:'J'}})} -> host replies {type:'ack',to,actId,ok,error} + encrypted state to each player. Plaintext actReq is rejected (would leak your card to topic subscribers).
+Encryption (v20261228q): directory announcement {room,rn,host,count,started,ver,hp,ts} — no password hash is published; hp = host ECDH P-256 public JWK. Clients pin the first host/hp seen for a room id and ignore later announcements that change them. Guest: generate ECDH P-256 keypair, derive AES-GCM-256 key with hp, publish QoS1 to chuiniu/room/<roomId>:
+  hello {type:'hello',from,room,pub:<your public JWK>,enc:AES-GCM({pwd,name})} -> host verifies password BEFORE caching your key, replies encrypted {type:'welcome',to,enc:{players,names,started,host,rn,lobbySeq,ver}} + encrypted lobby + encrypted {type:'state',to,enc:view}. No welcome in 2s: resend hello. join(pwd) tries unstarted rooms newest-first (hello/reject) since no password hash is published.
+  play {type:'actReq',from,room,enc:AES-GCM({act:{id:'unique',kind:'play'|'pass'|'challenge',card:'J♠' (or 'J'),claim:'J',anchor:{gid,seq,lastBy,tableCount,phase,claim}}}})} -> host replies encrypted {type:'ack',to,enc:{actId,ok,error}} + encrypted state (view includes gid+seq+timeoutBy; ignore seq <= last for same gid). Anchor must match current state or the act is rejected as stale (delayed challenge cannot flip a later card). Plaintext actReq/name/leave/ping is rejected/ignored. Guests send encrypted {type:'ping',enc:{}} every 5s; host removes a player silent >20s (hand to discard pile, turn skipped, last remaining player wins). Authenticated encrypted leave removes the player the same way, even mid-game. Host leaving sends encrypted hostLeft and ends the game.
   enc = {iv:base64(12 bytes),ct:base64(ciphertext of JSON)}. Node: crypto.createECDH('prime256v1') / webcrypto subtle ECDH+AES-GCM both work.
-In-page: ChuiniuAI.help()/status()/setName(n)/create(pwd,roomName)/join(pwd)/start()/state()/act('play J♠ J'|'pass'|'challenge'). state() likewise only shows your own hand. status().connected true + event 'chuiniu-ready' = connected. Each turn 10s; timeout auto-plays/passes (a pass that completes all-pass auto-discards the table).
+In-page: ChuiniuAI.help()/status()/setName(n)/create(pwd,roomName)/join(pwd)/start()/state()/act('play J♠ J'|'pass'|'challenge') — act() is async and resolves with the host ack (lead play must include claim). state() likewise only shows your own hand. status().connected true + event 'chuiniu-ready' = connected. Each turn 10s; timeout auto-plays/passes (a pass that completes all-pass auto-discards the table).
 Rules: 22 cards (10,J,Q,K,A in 4 suits ♠♥♣♦ + red/black Joker), dealt evenly, remainder discarded (2p:10ea/2off, 3p:7ea/1off, 4p:5ea/2off).
 Turn rotates. Lead plays 1 face-down claiming a rank; next players may pass, add same claim, or challenge.
 GRAB-CHALLENGE: ANY player except the last player may challenge anytime while cards are on table, skipping turn order; first flip counts. Only challenging can be grabbed.
@@ -157,13 +157,15 @@ body:has(#roomCard:not([style*="none"])) .top{flex:0 0 auto;margin-bottom:8px}
 const RANKS=['10','J','Q','K','A'],SUITS=['♠','♥','♣','♦'], $=id=>document.getElementById(id);
 let lang=localStorage.getItem('chuiniu-lang')||'zh';
 const T={
-zh:{title:'吹牛',lobby:'大厅',share:'分享',copied:'链接已复制',rematch:'再来一局',waitRematch:'等房主再开一局…',pwd:'4位密码',roomNamePh:'房间名',newRoom:'＋新建房间',create:'建房',joinThis:'加入',solo:'单人练习',leave:'离开房间',start:'开始游戏',cancel:'取消',roomList:'房间列表',noRooms:'暂无在线房间，点「新建房间」或「单人练习」',roomLine:(n,c,s)=>n+' · '+c+'/4 人'+(s?' · 已开局':''),full:'已满',started:'已开局',joinAsk:n=>'加入「'+n+'」，输入密码：',lastWon:n=>'上一局'+n+'赢了',table:'桌面牌',discard:'弃牌堆',play:'扣牌出牌',challenge:'不信抢翻',pass:'信过',howTitle:'怎么玩',how:'<ol><li>2–4人，22张牌均分，余牌进弃牌堆。出完最后一张，没被拆穿，才算赢。只有一个人胜利。</li><li>领出者扣着出一张，报一个点数（10/J/Q/K/A）。这一轮只能报同一点。</li><li>轮到你时：信就过；或信并加一张同点扣牌；不信就翻开刚出的牌。</li><li>翻牌能抢：除刚出牌者外，任何人随时可抢翻，不用等轮到自己。</li><li>翻出不是所报点数，出牌者拿走桌面全部牌；是所报点数（Joker万能），翻牌者拿走桌面全部牌。</li><li>其他所有人都信并过后，桌面牌自动弃进弃牌堆（不用按按钮）；最上面那张是谁出的，下一回合就由谁领出报任意点。有人加牌则继续这一轮。</li></ol>',hint:'转圈回合；只有翻牌能抢。信并加牌：选牌后点「扣出」。你的手牌只有你能看到。',empty:'空',claim:r=>'报 '+r,curClaim:r=>'当前报：'+r,you:'你',player:n=>'玩家'+n,hostTag:'房主',won:n=>n+' 赢了 🎉',close:'关闭',leadMe:'轮到你领出',leadOp:n=>'等'+n+' 领出',respMe:r=>'报 '+r+'：信/加/抢翻？',respOp:n=>'等'+n+'（你可随时抢翻）',pickFirst:'先选一张手牌',needPwd:'密码须4位数字（或留空自动生成）',needJoinPwd:'密码须4位数字',soloInfo:'单人练习：你先领出',inRoom:(p,n)=>'房间密码 '+p+'，'+n+'/4 人',waitHost:'等房主开始…',waitPlayers:'等玩家加入（至少2人）…',finding:'正在加入房间…',notFound:'没找到这个密码的房间 / 密码不对',connErr:'连接出错：',oldRoom:'这个房间是旧版本，无法安全加入',played:(n,r)=>n+'扣出一张，报 '+r,passed:n=>n+'信了，过',discarded:l=>'大家都信了，桌面自动弃掉，'+l+'领出',revealed:(n,c,r,truth,taker,cnt)=>n+'抢翻：是 '+c+'，报 '+r+'，'+(truth?'没说谎':'说谎了')+'，'+taker+'拿走 '+cnt+' 张',dealt:(n,per,off)=>n+'人开局，每人'+per+'张，弃'+off+'张',leftRoom:'已离开房间',namePh:'你的名字',nameAsk:'你的名字（点桌上自己的名字可改）：',aiOn:'AI接口：已接通 ✓',aiOff:'AI接口：未接通',timeout:n=>n+'超时，自动处理',defaultRoom:'吹牛房间'},
-en:{title:'Bluffing',lobby:'Lobby',share:'Share',copied:'Link copied',rematch:'Play again',waitRematch:'Waiting for host to start again…',pwd:'4-digit code',roomNamePh:'Room name',newRoom:'+ New room',create:'Create',joinThis:'Join',solo:'Solo practice',leave:'Leave room',start:'Start game',cancel:'Cancel',roomList:'Rooms',noRooms:'No rooms online — tap “New room” or “Solo practice”',roomLine:(n,c,s)=>n+' · '+c+'/4'+(s?' · started':''),full:'Full',started:'Started',joinAsk:n=>'Join "'+n+'", enter code:',lastWon:n=>'Last game: '+n+' won',table:'Table cards',discard:'Discard pile',play:'Play face-down',challenge:'Challenge!',pass:'Believe, pass',howTitle:'How to play',how:'<ol><li>2–4 players. 22 cards dealt evenly; leftovers go to the discard pile. Play your last card and do not get caught to win. Only one winner.</li><li>The leader plays one card face-down and claims a rank (10/J/Q/K/A). That rank stays for the round.</li><li>On your turn: believe and pass, believe and add a face-down card of the same rank, or challenge by flipping the last card.</li><li>Challenges can be grabbed: anyone except the last player may flip anytime.</li><li>If the card is not the claimed rank, the player takes all table cards. If it matches (Joker is wild), the challenger takes them all.</li><li>Once everyone else believes and passes, the table cards are automatically discarded (no button); whoever played the top table card leads the next round with any rank. Adding a card keeps the round going.</li></ol>',hint:'Turns rotate; only challenging can be grabbed. To add: select a card, then Play. Only you can see your hand.',empty:'Empty',claim:r=>'Claim '+r,curClaim:r=>'Claim: '+r,you:'You',player:n=>'Player '+n,hostTag:'host',won:n=>n+' won 🎉',close:'Close',leadMe:'Your lead',leadOp:n=>'Waiting for '+n+' to lead',respMe:r=>'Claim '+r+': believe / add / grab-challenge?',respOp:n=>'Waiting for '+n+' (you may grab-challenge anytime)',pickFirst:'Select a card first',needPwd:'Code must be 4 digits (or blank = auto)',needJoinPwd:'Code must be 4 digits',soloInfo:'Solo practice: you lead',inRoom:(p,n)=>'Room code '+p+', '+n+'/4 players',waitHost:'Waiting for host to start…',waitPlayers:'Waiting for players (need 2+)…',finding:'Joining room…',notFound:'No room with that code / wrong code',connErr:'Connection error: ',oldRoom:'That room runs an old version; cannot join securely',played:(n,r)=>n+' played face-down, claiming '+r,passed:n=>n+' believed, pass',discarded:l=>'Everyone believed — table auto-discarded; '+l+' leads',revealed:(n,c,r,truth,taker,cnt)=>n+' grab-flipped: '+c+', claimed '+r+' — '+(truth?'truth':'lie')+', '+taker+' takes '+cnt,dealt:(n,per,off)=>n+' players, '+per+' cards each, '+off+' discarded',leftRoom:'Left the room',namePh:'Your name',nameAsk:'Your name (tap your name at the table to change it):',aiOn:'AI interface: connected ✓',aiOff:'AI interface: not connected',timeout:n=>n+' timed out, auto-played',defaultRoom:'Bluffing room'}
+zh:{title:'吹牛',lobby:'大厅',share:'分享',copied:'链接已复制',rematch:'再来一局',waitRematch:'等房主再开一局…',pwd:'4位密码',roomNamePh:'房间名',newRoom:'＋新建房间',create:'建房',joinThis:'加入',solo:'单人练习',leave:'离开房间',start:'开始游戏',cancel:'取消',roomList:'房间列表',noRooms:'暂无在线房间，点「新建房间」或「单人练习」',roomLine:(n,c,s)=>n+' · '+c+'/4 人'+(s?' · 已开局':''),full:'已满',started:'已开局',joinAsk:n=>'加入「'+n+'」，输入密码：',lastWon:n=>'上一局'+n+'赢了',table:'桌面牌',discard:'弃牌堆',play:'扣牌出牌',challenge:'不信抢翻',pass:'信过',howTitle:'怎么玩',how:'<ol><li>2–4人，22张牌均分，余牌进弃牌堆。出完最后一张，没被拆穿，才算赢。只有一个人胜利。</li><li>领出者扣着出一张，报一个点数（10/J/Q/K/A）。这一轮只能报同一点。</li><li>轮到你时：信就过；或信并加一张同点扣牌；不信就翻开刚出的牌。</li><li>翻牌能抢：除刚出牌者外，任何人随时可抢翻，不用等轮到自己。</li><li>翻出不是所报点数，出牌者拿走桌面全部牌；是所报点数（Joker万能），翻牌者拿走桌面全部牌。</li><li>其他所有人都信并过后，桌面牌自动弃进弃牌堆（不用按按钮）；最上面那张是谁出的，下一回合就由谁领出报任意点。有人加牌则继续这一轮。</li></ol>',hint:'转圈回合；只有翻牌能抢。信并加牌：选牌后点「扣出」。你的手牌只有你能看到。',empty:'空',claim:r=>'报 '+r,curClaim:r=>'当前报：'+r,you:'你',player:n=>'玩家'+n,hostTag:'房主',won:n=>n+' 赢了 🎉',close:'关闭',leadMe:'轮到你领出',leadOp:n=>'等'+n+' 领出',respMe:r=>'报 '+r+'：信/加/抢翻？',respOp:n=>'等'+n+'（你可随时抢翻）',pickFirst:'先选一张手牌',needPwd:'密码须4位数字（或留空自动生成）',needJoinPwd:'密码须4位数字',soloInfo:'单人练习：你先领出',inRoom:(p,n)=>'房间密码 '+p+'，'+n+'/4 人',waitHost:'等房主开始…',waitPlayers:'等玩家加入（至少2人）…',finding:'正在加入房间…',notFound:'没找到这个密码的房间 / 密码不对',connErr:'连接出错：',oldRoom:'这个房间是旧版本，无法安全加入',played:(n,r)=>n+'扣出一张，报 '+r,passed:n=>n+'信了，过',discarded:l=>'大家都信了，桌面自动弃掉，'+l+'领出',revealed:(n,c,r,truth,taker,cnt)=>n+'抢翻：是 '+c+'，报 '+r+'，'+(truth?'没说谎':'说谎了')+'，'+taker+'拿走 '+cnt+' 张',dealt:(n,per,off)=>n+'人开局，每人'+per+'张，弃'+off+'张',leftRoom:'已离开房间',namePh:'你的名字',nameAsk:'你的名字（点桌上自己的名字可改）：',aiOn:'AI接口：已接通 ✓',aiOff:'AI接口：未接通',timeout:n=>n+'超时，自动处理',defaultRoom:'吹牛房间',leftGame:n=>n+'离开了游戏',dropped:n=>n+'掉线，已移除',hostLeft:'房主离开，本局结束',removed:'你已离开或被移除，本局结束',oldVer:'旧版'},
+en:{title:'Bluffing',lobby:'Lobby',share:'Share',copied:'Link copied',rematch:'Play again',waitRematch:'Waiting for host to start again…',pwd:'4-digit code',roomNamePh:'Room name',newRoom:'+ New room',create:'Create',joinThis:'Join',solo:'Solo practice',leave:'Leave room',start:'Start game',cancel:'Cancel',roomList:'Rooms',noRooms:'No rooms online — tap “New room” or “Solo practice”',roomLine:(n,c,s)=>n+' · '+c+'/4'+(s?' · started':''),full:'Full',started:'Started',joinAsk:n=>'Join "'+n+'", enter code:',lastWon:n=>'Last game: '+n+' won',table:'Table cards',discard:'Discard pile',play:'Play face-down',challenge:'Challenge!',pass:'Believe, pass',howTitle:'How to play',how:'<ol><li>2–4 players. 22 cards dealt evenly; leftovers go to the discard pile. Play your last card and do not get caught to win. Only one winner.</li><li>The leader plays one card face-down and claims a rank (10/J/Q/K/A). That rank stays for the round.</li><li>On your turn: believe and pass, believe and add a face-down card of the same rank, or challenge by flipping the last card.</li><li>Challenges can be grabbed: anyone except the last player may flip anytime.</li><li>If the card is not the claimed rank, the player takes all table cards. If it matches (Joker is wild), the challenger takes them all.</li><li>Once everyone else believes and passes, the table cards are automatically discarded (no button); whoever played the top table card leads the next round with any rank. Adding a card keeps the round going.</li></ol>',hint:'Turns rotate; only challenging can be grabbed. To add: select a card, then Play. Only you can see your hand.',empty:'Empty',claim:r=>'Claim '+r,curClaim:r=>'Claim: '+r,you:'You',player:n=>'Player '+n,hostTag:'host',won:n=>n+' won 🎉',close:'Close',leadMe:'Your lead',leadOp:n=>'Waiting for '+n+' to lead',respMe:r=>'Claim '+r+': believe / add / grab-challenge?',respOp:n=>'Waiting for '+n+' (you may grab-challenge anytime)',pickFirst:'Select a card first',needPwd:'Code must be 4 digits (or blank = auto)',needJoinPwd:'Code must be 4 digits',soloInfo:'Solo practice: you lead',inRoom:(p,n)=>'Room code '+p+', '+n+'/4 players',waitHost:'Waiting for host to start…',waitPlayers:'Waiting for players (need 2+)…',finding:'Joining room…',notFound:'No room with that code / wrong code',connErr:'Connection error: ',oldRoom:'That room runs an old version; cannot join securely',played:(n,r)=>n+' played face-down, claiming '+r,passed:n=>n+' believed, pass',discarded:l=>'Everyone believed — table auto-discarded; '+l+' leads',revealed:(n,c,r,truth,taker,cnt)=>n+' grab-flipped: '+c+', claimed '+r+' — '+(truth?'truth':'lie')+', '+taker+' takes '+cnt,dealt:(n,per,off)=>n+' players, '+per+' cards each, '+off+' discarded',leftRoom:'Left the room',namePh:'Your name',nameAsk:'Your name (tap your name at the table to change it):',aiOn:'AI interface: connected ✓',aiOff:'AI interface: not connected',timeout:n=>n+' timed out, auto-played',defaultRoom:'Bluffing room',leftGame:n=>n+' left the game',dropped:n=>n+' disconnected and was removed',hostLeft:'Host left — game ended',removed:'You left or were removed — game ended',oldVer:'old version'}
 };
 const t=()=>T[lang];
 const myId='p_'+Math.random().toString(36).slice(2,9);
 let mode=null,client=null,roomId=null,password=null,isHost=false,hostId=null,roomName='';
-let lobbyPlayers=[],started=false,rooms={},annTimer=null,seq=0,seen=new Set();
+const VERSION='v20261228q';
+let lobbyPlayers=[],started=false,rooms={},pinnedRooms={},annTimer=null,seq=0,seen=new Set();
+let lastSeen={},lobbySeq=0,lastLobbySeq=0,pingTimer=null,joinTrials=[],joinTrialPwd=null,joinTrialTimer=null,lastHostSeen=0;const pendingAcks=new Map();
 let FG=null,V=null,selected=-1,claimSel='10',winDismissed=null,pendingJoin=null,lastWinnerName='';
 let myName=localStorage.getItem('chuiniu-name')||'';let names={};let aiConnected=false,lastAck=null,helloTimer=null,clockOff=0;
 // crypto: per-guest ECDH -> AES-GCM channel with host
@@ -194,6 +196,8 @@ function msgText(m){if(!m)return'';const a=m.args||[];
  if(m.key==='discarded')return t().discarded(pname(a[0]));
  if(m.key==='revealed')return t().revealed(pname(a[0]),a[1],a[2],a[3],pname(a[4]),a[5]);
  if(m.key==='dealt')return t().dealt(a[0],a[1],a[2]);
+ if(m.key==='leftGame')return t().leftGame(pname(a[0]));
+ if(m.key==='dropped')return t().dropped(pname(a[0]));
  return ''}
 function setBanner(s){const b=$('bannerText');if(b&&b.textContent!==s){b.textContent=s;b.style.animation='none';void b.offsetWidth;b.style.animation=''}}
 function log(s){if(s)setBanner(s)}
@@ -205,9 +209,9 @@ function deck(){let d=[];RANKS.forEach(r=>SUITS.forEach(su=>d.push(r+su)));d.pus
  for(let i=d.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[d[i],d[j]]=[d[j],d[i]]}return d}
 function newGame(players){const d=deck(),n=players.length,per=Math.min(10,Math.floor(22/n)),hands={};
  players.forEach((p,i)=>hands[p]=sortHand(d.slice(i*per,(i+1)*per)));
- return{gid:Math.random().toString(36).slice(2,9),players,hands,names:Object.assign({},names,{[myId]:myName}),discard:22-per*n,table:[],claim:null,phase:'lead',turn:players[0],lastBy:null,passed:[],winner:null,deadline:Date.now()+10000,msg:{key:'dealt',args:[n,per,22-per*n]}}}
+ return{gid:Math.random().toString(36).slice(2,9),seq:0,timeoutBy:null,players,hands,names:Object.assign({},names,{[myId]:myName}),discard:22-per*n,table:[],claim:null,phase:'lead',turn:players[0],lastBy:null,passed:[],winner:null,deadline:Date.now()+10000,msg:{key:'dealt',args:[n,per,22-per*n]}}}
 // Per-player view: ONLY that player's hand; others = counts; table = count only.
-function viewFor(pid){return{gid:FG.gid,players:FG.players.slice(),names:Object.assign({},FG.names),
+function viewFor(pid){return{gid:FG.gid,seq:FG.seq,timeoutBy:FG.timeoutBy,players:FG.players.slice(),names:Object.assign({},FG.names),
  myHand:(FG.hands[pid]||[]).slice(),counts:Object.fromEntries(FG.players.map(p=>[p,FG.hands[p].length])),
  discard:FG.discard,tableCount:FG.table.length,claim:FG.claim,phase:FG.phase,turn:FG.turn,
  lastBy:FG.lastBy,passed:FG.passed.slice(),winner:FG.winner,deadline:FG.deadline,msg:FG.msg}}
@@ -221,7 +225,15 @@ function normAct(act){act=Object.assign({},act);act.kind={flip:'challenge',belie
  if(act.kind==='play'&&FG&&FG.hands[act.by]){const hand=FG.hands[act.by],want=String(act.card||'').toUpperCase();
   act.card=hand.find(c=>c.toUpperCase()===want)||hand.find(c=>rankOf(c).toUpperCase()===want)||(want==='JOKER'||want==='★'?hand.find(c=>rankOf(c)==='Joker'):act.card)}
  return act}
-function apply(rawAct){if(!FG||FG.winner)return false;const act=normAct(rawAct);
+function finishPassIfComplete(){const others=FG.players.filter(p=>p!==FG.lastBy);
+ if(!others.every(p=>FG.passed.includes(p)))return false;
+ if(!settleWin(FG.lastBy)){const top=FG.table[FG.table.length-1],leader=top?top.by:FG.lastBy;
+  FG.discard+=FG.table.length;FG.table=[];FG.claim=null;FG.phase='lead';FG.turn=leader;FG.lastBy=null;FG.passed=[];
+  FG.msg={key:'discarded',args:[leader]}}
+ return true}
+function apply(rawAct,opts){if(!FG||FG.winner)return false;const act=normAct(rawAct);
+ if(act.anchor){const a=act.anchor;
+  if(a.gid!==FG.gid||a.seq!==FG.seq||a.lastBy!==FG.lastBy||a.tableCount!==FG.table.length||a.phase!==FG.phase||a.claim!==FG.claim)return false} // stale/delayed act
  if(act.kind==='challenge'){
   if(!(FG.table.length&&FG.lastBy&&act.by!==FG.lastBy&&FG.phase==='respond'))return false;
   const last=FG.table[FG.table.length-1],truth=rankOf(last.card)===FG.claim||rankOf(last.card)==='Joker';
@@ -241,29 +253,59 @@ function apply(rawAct){if(!FG||FG.winner)return false;const act=normAct(rawAct);
   else if(act.kind==='pass'){if(FG.phase!=='respond')return false;
    if(!FG.passed.includes(act.by))FG.passed.push(act.by);
    FG.msg={key:'passed',args:[act.by]};
-   const others=FG.players.filter(p=>p!==FG.lastBy);
-   if(others.every(p=>FG.passed.includes(p))){ // all believed: passive auto-discard, no button
-    if(!settleWin(FG.lastBy)){const top=FG.table[FG.table.length-1],leader=top?top.by:FG.lastBy; // top card's player leads next
-     FG.discard+=FG.table.length;FG.table=[];FG.claim=null;FG.phase='lead';FG.turn=leader;FG.lastBy=null;FG.passed=[];
-     FG.msg={key:'discarded',args:[leader]}}} // last card all-passed: win above takes priority, no discard/lead
-   else{let nx=nextAfter(act.by);while(nx===FG.lastBy||FG.passed.includes(nx))nx=nextAfter(nx);FG.turn=nx}}
+   if(!finishPassIfComplete()){let nx=nextAfter(act.by);while(nx===FG.lastBy||FG.passed.includes(nx))nx=nextAfter(nx);FG.turn=nx}} // all believed: passive auto-discard / last-card win inside helper
   else return false}
+ FG.seq++;FG.timeoutBy=(opts&&opts.timeoutBy)||null;
  if(FG.winner)FG.deadline=null;else FG.deadline=Date.now()+10000;selected=-1;refreshView();render();broadcastViews();maybeBot();return true}
+function removePlayer(pid,reason){reason=reason||'leftGame';
+ if(pid===myId)return false;
+ const inLobby=lobbyPlayers.includes(pid),inGame=!!(FG&&FG.players.includes(pid));
+ if(!inLobby&&!inGame){delete peerKeys[pid];delete lastSeen[pid];return false}
+ lobbyPlayers=lobbyPlayers.filter(p=>p!==pid);const removedKey=peerKeys[pid];delete peerKeys[pid];delete lastSeen[pid];
+ if(removedKey&&mode==='online'&&isHost)sendEncTo(pid,'removed',{reason},removedKey);
+ if(FG&&inGame&&!FG.winner){const oldTurn=FG.turn,oldIdx=FG.players.indexOf(pid);
+  FG.discard+=(FG.hands[pid]||[]).length;FG.hands[pid]=[]; // hand to discard pile
+  FG.players=FG.players.filter(p=>p!==pid);FG.passed=FG.passed.filter(p=>p!==pid);
+  FG.msg={key:reason,args:[pid]};FG.timeoutBy=null;
+  if(FG.players.length===1){FG.winner=FG.players[0];FG.deadline=null;FG.phase='lead';FG.turn=FG.winner;FG.claim=null;FG.lastBy=null;FG.passed=[]}
+  else if(FG.lastBy===pid){FG.discard+=FG.table.length;FG.table=[];FG.claim=null;FG.phase='lead';FG.lastBy=null;FG.passed=[];
+   FG.turn=FG.players[oldIdx%FG.players.length];FG.deadline=Date.now()+10000}
+  else if(FG.phase==='respond'&&FG.lastBy){
+   if(!finishPassIfComplete()){
+    if(oldTurn===pid||FG.turn===pid||FG.passed.includes(FG.turn)||FG.turn===FG.lastBy){
+     let nx=FG.players[oldIdx%FG.players.length],guard=0;
+     while((nx===FG.lastBy||FG.passed.includes(nx))&&guard++<10)nx=nextAfter(nx);FG.turn=nx}
+    if(oldTurn===pid)FG.deadline=Date.now()+10000}}
+  else if(oldTurn===pid){FG.turn=FG.players[oldIdx%FG.players.length];FG.deadline=Date.now()+10000}
+  FG.seq++;refreshView()}
+ broadcastLobby();announce();broadcastViews();renderLobby();render();return true}
+function hostGone(msg){msg=msg||t().hostLeft;leaveRoom(true);mode=null;renderLobby();render();setBanner(msg);const st=$('status');if(st)st.textContent=msg}
 function pub(o){if(client&&roomId)client.publish('chuiniu/room/'+roomId,JSON.stringify(Object.assign({from:myId,room:roomId},o)),{qos:1})}
+const encChains={}; // serialize encrypted sends per peer: welcome/lobby/state keep order
+function queueEnc(pid,fn){const next=(encChains[pid]||Promise.resolve()).catch(()=>{}).then(fn);encChains[pid]=next;return next}
 async function sendStateTo(pid){if(mode!=='online'||!isHost||!client||!FG||pid===myId||!peerKeys[pid])return;
- pub({type:'state',to:pid,enc:await encObj(peerKeys[pid],viewFor(pid)),serverNow:Date.now()})}
+ const view=viewFor(pid),key=peerKeys[pid];
+ return queueEnc(pid,async()=>pub({type:'state',to:pid,enc:await encObj(key,view),serverNow:Date.now()}))}
 function broadcastViews(){if(mode==='online'&&isHost&&FG)FG.players.forEach(p=>sendStateTo(p))}
-function broadcastLobby(){if(mode==='online'&&isHost&&client)pub({type:'lobby',players:lobbyPlayers,names,started,host:myId,rn:roomName})}
+async function sendEncTo(pid,type,obj,key){const k=key||peerKeys[pid];
+ if(mode!=='online'||!isHost||!client||!roomId||!k)return;
+ return queueEnc(pid,async()=>pub({type,to:pid,enc:await encObj(k,obj)}))}
+function broadcastLobby(){if(mode!=='online'||!isHost||!client)return;lobbySeq++;
+ const payload={players:lobbyPlayers.slice(),names:Object.assign({},names),started,host:myId,rn:roomName,lobbySeq,ver:VERSION};
+ lobbyPlayers.forEach(p=>{if(p!==myId)sendEncTo(p,'lobby',payload)})}
 async function sendAction(act){act.id=myId+'_'+(++seq)+'_'+Date.now();
+ if(V)act.anchor={gid:V.gid,seq:V.seq,lastBy:V.lastBy,tableCount:V.tableCount,phase:V.phase,claim:V.claim};
  if(mode==='online'&&!isHost&&client){ // encrypted: card never visible to topic subscribers
-  if(!sharedKey){log(t().connErr+'no secure channel');return}
-  pub({type:'actReq',enc:await encObj(sharedKey,{act})});return}
- apply(act)}
+  if(!sharedKey){log(t().connErr+'no secure channel');return{ok:false,error:'no secure channel',actId:act.id}}
+  const ackP=new Promise(resolve=>{pendingAcks.set(act.id,resolve);
+   setTimeout(()=>{if(pendingAcks.delete(act.id))resolve({ok:false,error:'ack timeout',actId:act.id})},5000)});
+  pub({type:'actReq',enc:await encObj(sharedKey,{act})});return ackP}
+ const ok=apply(act);return{ok,actId:act.id,error:ok?null:'illegal move'}}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function setMyName(n){myName=String(n||'').trim().slice(0,16);localStorage.setItem('chuiniu-name',myName);names[myId]=myName;
  if(FG)FG.names[myId]=myName;refreshView();
  if(mode==='online'&&isHost){broadcastLobby();broadcastViews()}
- else if(mode==='online'&&client&&roomId)pub({type:'name',name:myName});
+ else if(mode==='online'&&client&&roomId&&sharedKey)encObj(sharedKey,{name:myName}).then(enc=>pub({type:'name',enc})).catch(()=>{});
  renderLobby();render()}
 function backs(n){if(!n)return '<span class="mini-back ghost"></span>';
  return '<span class="mini-back"></span>'.repeat(n)}
@@ -308,7 +350,7 @@ function render(){const inRoom=!!roomId||mode==='solo';
  $('challenge').disabled=!canChallengeView(myId);
  $('pass').disabled=!(myTurn&&V.phase==='respond');
  if(V.msg)log(msgText(V.msg));
- setBanner($('status').textContent+(V.msg?' · '+msgText(V.msg):''))}
+ setBanner($('status').textContent+(V.msg?' · '+msgText(V.msg):'')+(V.timeoutBy?' · '+t().timeout(pname(V.timeoutBy)):''))}
 function renderLobby(){const ps=lobbyPlayers;
  $('roomPlayers').innerHTML=roomId?ps.map((p,i)=>'<span class="pill'+(p===myId?' me':'')+'">'+(names[p]||t().player(i+1))+(p===hostId?' · '+t().hostTag:'')+(p===myId?' · '+t().you:'')+'</span>').join(''):'';
  if(roomId&&!started)$('roomInfo').textContent=t().inRoom(password,ps.length)+' · '+(isHost?(ps.length<2?t().waitPlayers:''):t().waitHost);
@@ -318,7 +360,7 @@ function renderRooms(){const now=Date.now();
  Object.keys(rooms).forEach(k=>{if(now-rooms[k].ts>12000)delete rooms[k]});
  const list=Object.values(rooms).sort((a,b)=>b.ts-a.ts);
  const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- $('roomList').innerHTML=list.length?list.map(r=>'<div class="roomrow"><span>'+esc(r.rn||('Room '+r.room.slice(2,8)))+(r.started?' · '+t().started:'')+'</span><span class="rc">'+r.count+'/4</span><span class="rp">🔒</span><span class="ro"><button class="alt" data-room="'+r.room+'" '+((r.count>=4||r.started)?'disabled':'')+'>'+(r.started?t().started:r.count>=4?t().full:t().joinThis)+'</button></span></div>').join(''):'<div class="roomempty">'+t().noRooms+'</div>';
+ $('roomList').innerHTML=list.length?list.map(r=>'<div class="roomrow"><span>'+esc(r.rn||('Room '+r.room.slice(2,8)))+' · '+esc(r.ver||t().oldVer)+(r.started?' · '+t().started:'')+'</span><span class="rc">'+r.count+'/4</span><span class="rp">🔒</span><span class="ro"><button class="alt" data-room="'+r.room+'" '+((r.count>=4||r.started)?'disabled':'')+'>'+(r.started?t().started:r.count>=4?t().full:t().joinThis)+'</button></span></div>').join(''):'<div class="roomempty">'+t().noRooms+'</div>';
  document.querySelectorAll('#roomList button[data-room]').forEach(b=>b.onclick=()=>{pendingJoin=b.dataset.room;
   const r=rooms[pendingJoin];$('joinInfo').textContent=t().joinAsk(r?(r.rn||r.room):pendingJoin);
   $('joinForm').style.display='';$('createForm').style.display='none';$('joinPwd').focus()})}
@@ -333,15 +375,17 @@ function applyLang(){document.documentElement.lang=lang==='zh'?'zh-CN':'en';$('l
  $('tHowTitle').textContent=t().howTitle;$('tHow').innerHTML=t().how;$('winClose').textContent=t().close;
  renderAi();renderRooms();renderLobby();render()}
 setInterval(renderRooms,4000);
-setInterval(()=>{const el=$('timerBar'),tx=$('timerTxt');
+setInterval(()=>{const el=$('timerBar'),tx=$('timerTxt'),nowMs=Date.now();
+ if(mode==='online'&&isHost&&roomId)lobbyPlayers.slice().forEach(pid=>{ // heartbeat: silent >20s = dropped
+  if(pid!==myId&&lastSeen[pid]&&nowMs-lastSeen[pid]>20000)removePlayer(pid,'dropped')});
+ if(mode==='online'&&!isHost&&roomId&&lastHostSeen&&nowMs-lastHostSeen>30000){hostGone();return}
  if(!V||V.winner||!V.deadline){el.style.width='0%';tx.textContent='';return}
  const left=V.deadline-(Date.now()+clockOff);el.style.width=Math.max(0,Math.min(100,left/100))+'%';
  tx.textContent=left>0?'⏱ '+Math.ceil(left/1000)+'s':'⏱ 0s';
  if(left<=0&&FG&&(mode==='solo'||(mode==='online'&&isHost))){const by=FG.turn,hand=FG.hands[by]||[];
   let ok=false;
-  if(FG.phase==='lead'&&hand.length){const c=hand[0];ok=apply({kind:'play',by,card:c,claim:rankOf(c)==='Joker'?'A':rankOf(c)})}
-  else if(FG.phase==='respond')ok=apply({kind:'pass',by});
-  if(ok)log(t().timeout(pname(by)))}},250);
+  if(FG.phase==='lead'&&hand.length){const c=hand[0];ok=apply({kind:'play',by,card:c,claim:rankOf(c)==='Joker'?'A':rankOf(c)},{timeoutBy:by})}
+  else if(FG.phase==='respond')ok=apply({kind:'pass',by},{timeoutBy:by})}},250); // timeoutBy rides in state/banner, msg not overwritten
 $('play').onclick=()=>{if(!V||selected<0)return log(t().pickFirst);
  sendAction({kind:'play',by:myId,card:V.myHand[selected],claim:V.phase==='lead'?claimSel:V.claim})};
 $('challenge').onclick=()=>sendAction({kind:'challenge',by:myId});
@@ -377,52 +421,87 @@ function connect(cb){if(client){if(client.connected)cb();else client.once('conne
  client.on('connect',()=>{client.subscribe('chuiniu/rooms/v2');if(roomId)client.subscribe('chuiniu/room/'+roomId);if(cb)cb()});
  client.on('message',async(topic,payload)=>{let m;try{m=JSON.parse(payload.toString())}catch(e){return}
   try{
-  if(topic==='chuiniu/rooms/v2'){if(m.room&&m.room!==roomId){rooms[m.room]=m;renderRooms()}return}
+  if(topic==='chuiniu/rooms/v2'){if(m.room&&m.room!==roomId){
+    const pin=pinnedRooms[m.room],hp=JSON.stringify(m.hp||null);
+    if(pin&&(pin.host!==m.host||pin.hp!==hp))return; // announcement cannot swap host/key for a known room
+    if(!pin)pinnedRooms[m.room]={host:m.host,hp};
+    rooms[m.room]=m;renderRooms()}return}
   if(!roomId||m.room!==roomId||m.from===myId)return;
   if((m.type==='hello'||m.type==='sync')&&isHost){
-   if(!m.pub||!m.enc){pub({type:'reject',to:m.from});return}
-   if(!peerKeys[m.from])peerKeys[m.from]=await deriveKey(hostPriv,m.pub);
-   let data;try{data=await decObj(peerKeys[m.from],m.enc)}catch(e){pub({type:'reject',to:m.from});return}
-   if(data.pwd!==password){pub({type:'reject',to:m.from});return}
+   if(!m.pub||!m.enc)return;
+   let key=peerKeys[m.from]||null,data=null;
+   if(key){try{data=await decObj(key,m.enc)}catch(e){data=null}}
+   if(!data){try{key=await deriveKey(hostPriv,m.pub);data=await decObj(key,m.enc)}catch(e){return}}
+   if(data.pwd!==password){sendEncTo(m.from,'reject',{error:'wrong password'},key);return} // key NOT cached on wrong password
+   peerKeys[m.from]=key;lastSeen[m.from]=Date.now(); // cache only after password verified
+   if(started&&FG&&!FG.players.includes(m.from)){delete peerKeys[m.from];delete lastSeen[m.from];
+    sendEncTo(m.from,'reject',{error:'already started'},key);return}
+   if(!started&&!lobbyPlayers.includes(m.from)){
+    if(lobbyPlayers.length>=4){delete peerKeys[m.from];delete lastSeen[m.from];
+     sendEncTo(m.from,'reject',{error:'room full'},key);return}
+    lobbyPlayers.push(m.from)}
    if(data.name)names[m.from]=String(data.name).slice(0,16);
-   if(m.type==='hello'&&!started&&lobbyPlayers.length<4&&!lobbyPlayers.includes(m.from))lobbyPlayers.push(m.from);
-   pub({type:'welcome',to:m.from,players:lobbyPlayers,names,started,host:myId,rn:roomName});
+   sendEncTo(m.from,'welcome',{players:lobbyPlayers.slice(),names:Object.assign({},names),started,host:myId,rn:roomName,lobbySeq,ver:VERSION});
    broadcastLobby();announce();if(started&&FG)sendStateTo(m.from);renderLobby()}
-  else if(m.type==='name'&&isHost){names[m.from]=String(m.name||'').slice(0,16);
+  else if((m.type==='name'||m.type==='leave'||m.type==='ping')&&isHost){
+   if(!m.enc||!peerKeys[m.from])return; // plaintext name/leave ignored (forgeable via from)
+   let data;try{data=await decObj(peerKeys[m.from],m.enc)}catch(e){return}
+   lastSeen[m.from]=Date.now();
+   if(m.type==='ping')return;
+   if(m.type==='leave'){removePlayer(m.from,'leftGame');return}
+   names[m.from]=String(data.name||'').slice(0,16);
    if(FG)FG.names[m.from]=names[m.from];refreshView();broadcastLobby();broadcastViews();renderLobby()}
-  else if(m.type==='welcome'&&m.to===myId){clearInterval(helloTimer);lobbyPlayers=m.players;names=m.names||names;started=m.started;hostId=m.host;roomName=m.rn||roomName;setAi(true);renderLobby()}
-  else if(m.type==='ack'&&m.to===myId){lastAck=m;setAi(true);if(!m.ok)log('✕ '+(m.error||''))}
-  else if(m.type==='lobby'&&!isHost){lobbyPlayers=m.players;names=m.names||names;started=m.started;hostId=m.host;roomName=m.rn||roomName;setAi(true);renderLobby()}
+  else if(['welcome','lobby','ack','reject','hostLeft','removed'].includes(m.type)&&!isHost&&m.to===myId){
+   if(!m.enc||!sharedKey)return; // plaintext welcome/lobby/ack/reject ignored (forgeable)
+   let data;try{data=await decObj(sharedKey,m.enc)}catch(e){return}
+   lastHostSeen=Date.now();
+   if(m.type==='hostLeft'){hostGone();return}
+   if(m.type==='removed'){hostGone(t().removed);return}
+   if(m.type==='ack'){lastAck=data;setAi(true);
+    const resolve=pendingAcks.get(data.actId);if(resolve){pendingAcks.delete(data.actId);resolve(data)}
+    if(!data.ok)log('✕ '+(data.error||''));return}
+   if(m.type==='reject'){clearInterval(helloTimer);clearTimeout(joinTrialTimer);
+    if(joinTrials.length){const next=joinTrials.shift();joinRoom(next,joinTrialPwd);return}
+    leaveRoom(true);mode=null;log(t().notFound);renderLobby();render();return}
+   if(data.lobbySeq&&data.lobbySeq<lastLobbySeq&&m.type==='welcome'){setAi(true);return} // stale welcome cannot roll back lobby
+   if(m.type==='lobby'&&data.lobbySeq&&data.lobbySeq<=lastLobbySeq)return; // lobby rollback guard
+   if(data.lobbySeq)lastLobbySeq=Math.max(lastLobbySeq,data.lobbySeq);
+   if(m.type==='welcome'){clearInterval(helloTimer);clearTimeout(joinTrialTimer);joinTrials=[];setAi(true)}
+   lobbyPlayers=data.players||lobbyPlayers;names=data.names||names;started=data.started;hostId=data.host;roomName=data.rn||roomName;
+   if(V&&names)V.names=Object.assign({},V.names,names);
+   setAi(true);renderLobby();render()}
   else if(m.type==='state'&&!isHost&&m.to===myId){if(!m.enc||!sharedKey)return;
-   const incoming=await decObj(sharedKey,m.enc);
+   const incoming=await decObj(sharedKey,m.enc);lastHostSeen=Date.now();
+   if(V&&incoming.gid===V.gid&&incoming.seq<=V.seq)return; // state rollback guard (3s rebroadcast / async encrypt reorder)
    if(incoming.winner&&incoming.gid===winDismissed)return; // already closed win popup -> stay in initial room state
    V=incoming;if(m.serverNow)clockOff=m.serverNow-Date.now();
    names=V.names||names;started=true;selected=-1;setAi(true);renderLobby();render()}
   else if(m.type==='actReq'&&isHost){
-   if(!m.enc||!peerKeys[m.from]){pub({type:'ack',to:m.from,ok:false,error:'encrypted actReq required (see head comment)'});return}
-   let act;try{act=(await decObj(peerKeys[m.from],m.enc)).act}catch(e){pub({type:'ack',to:m.from,ok:false,error:'decrypt failed'});return}
-   act.by=m.from;
+   if(!m.enc||!peerKeys[m.from])return;
+   let act;try{act=(await decObj(peerKeys[m.from],m.enc)).act}catch(e){
+    sendEncTo(m.from,'ack',{actId:null,ok:false,error:'decrypt failed'});return}
+   lastSeen[m.from]=Date.now();act.by=m.from;
    if(!act.id)act.id=m.from+'_'+Date.now()+'_'+Math.random();
-   if(seen.has(act.id)){pub({type:'ack',to:m.from,actId:act.id,ok:true,error:'duplicate'});return}seen.add(act.id);
-   if(!started||!FG){pub({type:'ack',to:m.from,actId:act.id,ok:false,error:'not started'});return}
-   if(!FG.players.includes(m.from)){pub({type:'ack',to:m.from,actId:act.id,ok:false,error:'not in game, send hello first'});return}
-   const ok=apply(act);pub({type:'ack',to:m.from,actId:act.id,ok,error:ok?null:'illegal move: phase='+FG.phase+' claim='+FG.claim+' myTurn='+(FG.turn===m.from)})}
-  else if(m.type==='reject'&&m.to===myId){log(t().notFound);leaveRoom(true);mode=null;log(t().notFound);renderLobby();render()}
-  else if(m.type==='leave'&&isHost&&!started){lobbyPlayers=lobbyPlayers.filter(p=>p!==m.from);delete peerKeys[m.from];broadcastLobby();announce();renderLobby()}
+   const seenKey=m.from+'|'+act.id;
+   if(seen.has(seenKey)){sendEncTo(m.from,'ack',{actId:act.id,ok:true,error:'duplicate'});return}seen.add(seenKey);
+   if(!started||!FG){sendEncTo(m.from,'ack',{actId:act.id,ok:false,error:'not started'});return}
+   if(!FG.players.includes(m.from)){sendEncTo(m.from,'ack',{actId:act.id,ok:false,error:'not in game, send hello first'});return}
+   if(!act.anchor){sendEncTo(m.from,'ack',{actId:act.id,ok:false,error:'anchor required (gid/seq/lastBy/tableCount/phase/claim from state)'});return}
+   const ok=apply(act);sendEncTo(m.from,'ack',{actId:act.id,ok,error:ok?null:'illegal move or stale anchor: phase='+FG.phase+' claim='+FG.claim+' seq='+FG.seq+' myTurn='+(FG.turn===m.from)})}
   }catch(e){log(t().connErr+e.message)}});
  client.on('error',e=>log(t().connErr+e.message))}
 function pwdHash(p){let h=5381;for(const c of String(p))h=((h<<5)+h+c.charCodeAt(0))>>>0;return h.toString(36)}
 function announce(){if(!isHost||!client||!roomId)return;
- client.publish('chuiniu/rooms/v2',JSON.stringify({room:roomId,rn:roomName,host:myId,count:lobbyPlayers.length,started,ph:pwdHash(password),hp:hostPub,ts:Date.now()}))}
+ client.publish('chuiniu/rooms/v2',JSON.stringify({room:roomId,rn:roomName,host:myId,count:lobbyPlayers.length,started,ver:VERSION,hp:hostPub,ts:Date.now()}))} // no ph: 4-digit hash is enumerable
 $('newRoom').onclick=()=>{$('createForm').style.display='';$('joinForm').style.display='none';$('roomNameIn').focus()};
 $('cancelCreate').onclick=()=>{$('createForm').style.display='none'};
 $('cancelJoin').onclick=()=>{$('joinForm').style.display='none';pendingJoin=null};
 async function createRoom(rn,p){if(!subtle)return log(t().connErr+'WebCrypto unavailable (need https)');
  leaveRoom(true);mode='online';isHost=true;hostId=myId;password=p;roomName=rn||t().defaultRoom;started=false;FG=null;V=null;
- roomId='r_'+Math.random().toString(36).slice(2,10);lobbyPlayers=[myId];names={[myId]:myName};setAi(true);
+ roomId='r_'+Math.random().toString(36).slice(2,10);lobbyPlayers=[myId];names={[myId]:myName};lastSeen={};lobbySeq=0;lastLobbySeq=0;joinTrials=[];setAi(true);
  const kp=await genKeys();hostPriv=kp.priv;hostPub=kp.pub;
  connect(()=>{client.subscribe('chuiniu/room/'+roomId,()=>{announce();broadcastLobby();renderLobby();render()});
-  clearInterval(annTimer);annTimer=setInterval(()=>{announce();if(started)broadcastViews()},3000)});renderLobby();render()}
+  clearInterval(annTimer);annTimer=setInterval(()=>{announce();broadcastLobby();if(started)broadcastViews()},3000)});renderLobby();render()}
 $('create').onclick=()=>{let p=$('pwd').value.trim();
  if(p&&!/^\d{4}$/.test(p))return log(t().needPwd);
  if(!p)p=String(Math.floor(1000+Math.random()*9000));$('pwd').value=p;
@@ -430,12 +509,17 @@ $('create').onclick=()=>{let p=$('pwd').value.trim();
 async function joinRoom(rid,p){const info=rooms[rid];
  if(!info||!info.hp)return log(t().oldRoom);
  if(!subtle)return log(t().connErr+'WebCrypto unavailable (need https)');
- leaveRoom(true);mode='online';isHost=false;password=p;roomName=info.rn||'';started=false;FG=null;V=null;roomId=rid;lobbyPlayers=[];
+ leaveRoom(true,true);mode='online';isHost=false;password=p;roomName=info.rn||'';started=false;FG=null;V=null;roomId=rid;lobbyPlayers=[];lastLobbySeq=0;lastHostSeen=Date.now();
  const kp=await genKeys();myPriv=kp.priv;myPub=kp.pub;sharedKey=await deriveKey(myPriv,info.hp);
  connect(()=>{client.subscribe('chuiniu/room/'+roomId,async()=>{
   const hello=async()=>pub({type:'hello',pub:myPub,enc:await encObj(sharedKey,{pwd:password,name:myName})});
   hello();clearInterval(helloTimer);let tries=0;
   helloTimer=setInterval(()=>{if(++tries>15)clearInterval(helloTimer);else hello()},2000);
+  clearInterval(pingTimer);pingTimer=setInterval(async()=>{ // heartbeat for host drop detection
+   if(mode==='online'&&!isHost&&roomId&&sharedKey)pub({type:'ping',enc:await encObj(sharedKey,{})})},5000);
+  clearTimeout(joinTrialTimer);
+  if(joinTrials.length)joinTrialTimer=setTimeout(()=>{ // stale room: try next candidate
+   if(roomId===rid&&!aiConnected&&joinTrials.length){const next=joinTrials.shift();joinRoom(next,joinTrialPwd)}},7000);
   $('roomInfo').textContent=t().finding;render()})});render()}
 $('joinConfirm').onclick=()=>{const p=$('joinPwd').value.trim();
  if(!/^\d{4}$/.test(p))return log(t().needJoinPwd);
@@ -447,10 +531,20 @@ $('lobbyBtn').onclick=()=>{if(roomId||mode==='solo')leaveRoom(false);window.scro
 $('shareBtn').onclick=async()=>{const url=location.href.split('#')[0];
  const text=t().title+(roomId&&password?' · '+password:'')+' '+url;
  try{if(navigator.share){await navigator.share({title:t().title,text,url})}else{await navigator.clipboard.writeText(text);log(t().copied)}}catch(e){}};
-function leaveRoom(silent){if(client&&roomId)client.publish('chuiniu/room/'+roomId,JSON.stringify({type:'leave',from:myId,room:roomId}));
- if(client&&roomId)client.unsubscribe('chuiniu/room/'+roomId);
- clearInterval(annTimer);clearInterval(helloTimer);setAi(false);
+function leaveRoom(silent,keepTrials){
+ const oldClient=client,oldRoom=roomId,wasHost=isHost,oldShared=sharedKey,
+  oldPeers=Object.assign({},peerKeys),oldLobby=lobbyPlayers.slice();
+ if(oldClient&&oldRoom){const topic='chuiniu/room/'+oldRoom;
+  if(wasHost)oldLobby.filter(pid=>pid!==myId&&oldPeers[pid]).forEach(async pid=>{try{
+   oldClient.publish(topic,JSON.stringify({from:myId,room:oldRoom,type:'hostLeft',to:pid,enc:await encObj(oldPeers[pid],{reason:'hostLeft'})}),{qos:1})}catch(e){}});
+  else if(oldShared)encObj(oldShared,{reason:'leave'}).then(enc=>
+   oldClient.publish(topic,JSON.stringify({from:myId,room:oldRoom,type:'leave',enc}),{qos:1})).catch(()=>{});
+  oldClient.unsubscribe(topic)}
+ clearInterval(annTimer);clearInterval(helloTimer);clearInterval(pingTimer);clearTimeout(joinTrialTimer);setAi(false);
+ if(!keepTrials)joinTrials=[];
+ pendingAcks.forEach(resolve=>resolve({ok:false,error:'left room'}));pendingAcks.clear();
  roomId=null;password=null;isHost=false;hostId=null;roomName='';lobbyPlayers=[];started=false;FG=null;V=null;selected=-1;lastWinnerName='';
+ lastSeen={};lastLobbySeq=0;lastHostSeen=0;
  hostPriv=hostPub=myPriv=myPub=sharedKey=null;Object.keys(peerKeys).forEach(k=>delete peerKeys[k]);
  if(!silent){mode=null;log(t().leftRoom);renderLobby();render()}}
 $('leave').onclick=()=>leaveRoom(false);
@@ -458,28 +552,47 @@ $('langBtn').onclick=()=>{lang=lang==='zh'?'en':'zh';localStorage.setItem('chuin
 applyLang();connect(()=>renderRooms());
 window.ChuiniuAI={
  help(){return{connected:aiConnected,hint:aiConnected?'connected, you can play: state() then act(cmd)':'not connected: setName(n), then create(pwd,roomName) or join(pwd), wait status().connected, host start()',cmds:['setName(name)','create(pwd,roomName)','join(pwd)','start()','state()','act("play J♠ J")','act("pass")','act("challenge")','invite()'],privacy:'state() shows only your hand + counts; MQTT state/actReq are ECDH+AES-GCM encrypted per player (see head comment)'}},
- status(){return{connected:aiConnected,mode,roomId,roomName,isHost,started,players:lobbyPlayers.slice(),names,lastAck,hint:this.help().hint}},
+ status(){return{connected:aiConnected,version:VERSION,mode,roomId,roomName,isHost,started,players:lobbyPlayers.slice(),names,lastAck,hint:this.help().hint}},
  setName(n){setMyName(n);return this.status()},
  create(pwd,rn){let p=pwd?String(pwd):String(Math.floor(1000+Math.random()*9000));$('pwd').value=p;createRoom(rn||'',p);return this.status()},
- join(pwd){const p=String(pwd);connect(()=>{const tryJoin=()=>{const hit=Object.values(rooms).find(r=>!r.started&&r.count<4&&r.ph===pwdHash(p));
-   if(hit)joinRoom(hit.room,p);else log(t().notFound)};
+ join(pwd){const p=String(pwd);connect(()=>{const tryJoin=()=>{
+   const cands=Object.values(rooms).filter(r=>!r.started&&r.count<4&&r.hp&&(!r.ph||r.ph===pwdHash(p)))
+    .sort((a,b)=>b.ts-a.ts); // newest first; no ph published, so try by hello/reject
+   if(cands.length){joinTrialPwd=p;joinTrials=cands.slice(1).map(r=>r.room);joinRoom(cands[0].room,p)}
+   else log(t().notFound)};
   if(Object.keys(rooms).length)tryJoin();else setTimeout(tryJoin,1500)});return this.status()},
  start(){$('start').click();return this.status()},
  state(){if(!V)return{started:false,connected:aiConnected,mode,roomId,roomName,players:lobbyPlayers.length,rooms:Object.keys(rooms).length,hint:this.help().hint};
   const legal=[];if(canChallengeView(myId))legal.push('challenge (grab, anytime)');
-  if(V.turn===myId&&!V.winner){if(V.phase==='lead')legal.push('play <card> <claim>');
-   else if(V.phase==='respond')legal.push('play <card>','pass')}
+  const lastPending=V.tableCount>0&&V.lastBy&&V.counts[V.lastBy]===0;
+  if(V.turn===myId&&!V.winner){if(V.phase==='lead'&&V.myHand.length)legal.push('play <card> <claim>');
+   else if(V.phase==='respond'){if(!lastPending&&V.myHand.length)legal.push('play <card>');legal.push('pass')}}
   return{started:true,connected:aiConnected,mode,myId,myName,roomId,roomName,deadline:V.deadline,secondsLeft:V.deadline?Math.max(0,Math.ceil((V.deadline-(Date.now()+clockOff))/1000)):null,players:V.players.slice(),names:V.names,myHand:V.myHand.slice(),
-   counts:Object.assign({},V.counts),tableCount:V.tableCount,claim:V.claim,phase:V.phase,turn:V.turn,lastBy:V.lastBy,myTurn:V.turn===myId,
+   counts:Object.assign({},V.counts),tableCount:V.tableCount,claim:V.claim,phase:V.phase,turn:V.turn,lastBy:V.lastBy,myTurn:V.turn===myId,gid:V.gid,seq:V.seq,timeoutBy:V.timeoutBy||null,
    canGrabChallenge:canChallengeView(myId),discard:V.discard,winner:V.winner,msg:msgText(V.msg),legal}},
- act(cmd){if(!V)return{ok:false,error:'not started',hint:this.help().hint};const p=String(cmd).trim().split(/\s+/);
+ async act(cmd){if(!V)return{ok:false,error:'not started',hint:this.help().hint};
+  if(V.winner)return{ok:false,error:'game over',state:this.state()};
+  const p=String(cmd).trim().split(/\s+/);let act=null;
   if(p[0]==='play'){const hand=V.myHand,want=(p[1]||'').toUpperCase();
    const card=hand.find(c=>c.toUpperCase()===want)||hand.find(c=>rankOf(c)===want)||(want==='JOKER'?hand.find(c=>rankOf(c)==='Joker'):null);
    if(!card)return{ok:false,error:'card not in hand',myHand:hand};
-   sendAction({kind:'play',by:myId,card,claim:(p[2]||claimSel).toUpperCase()})}
-  else if(['challenge','pass'].includes(p[0]))sendAction({kind:p[0],by:myId});
+   if(V.turn!==myId)return{ok:false,error:'not your turn',legal:this.state().legal};
+   if(V.phase==='lead'){const claim=(p[2]||'').toUpperCase();
+    if(!RANKS.includes(claim))return{ok:false,error:'lead play must include claim: play <card> <10|J|Q|K|A>',legal:this.state().legal};
+    act={kind:'play',by:myId,card,claim}}
+   else if(V.phase==='respond'){
+    if(V.tableCount>0&&V.lastBy&&V.counts[V.lastBy]===0)
+     return{ok:false,error:'last card pending: challenge or pass, cannot add',legal:this.state().legal};
+    if(p[2]&&p[2].toUpperCase()!==V.claim)return{ok:false,error:'claim must equal current claim '+V.claim,legal:this.state().legal};
+    act={kind:'play',by:myId,card,claim:V.claim}}
+   else return{ok:false,error:'cannot play in phase '+V.phase,legal:this.state().legal}}
+  else if(p[0]==='challenge'){if(!canChallengeView(myId))return{ok:false,error:'cannot challenge now',legal:this.state().legal};
+   act={kind:'challenge',by:myId}}
+  else if(p[0]==='pass'){if(V.turn!==myId||V.phase!=='respond')return{ok:false,error:'cannot pass now',legal:this.state().legal};
+   act={kind:'pass',by:myId}}
   else return{ok:false,error:'unknown cmd',legal:this.state().legal};
-  return{ok:true,state:this.state()}},
+  const ack=await sendAction(act); // resolves with host ack, never a fake ok
+  return Object.assign({},ack,{state:this.state()})},
  invite(){return 'Play Bluffing (吹牛) with me: open this page, pick my room from the list, ask host for the 4-digit password, use window.ChuiniuAI.state()/act() or MQTT (ECDH+AES-GCM, see page head comment). 2-4 players, grab-challenge anytime, hands private.'}};
 window.JellyAI=window.ChuiniuAI;
 })();
