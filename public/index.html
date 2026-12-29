@@ -288,6 +288,8 @@ body:has(#roomCard:not([style*="none"])) .top{flex:0 0 auto;margin-bottom:8px}
 @media(min-width:900px){#roomCard .playing{font-size:min(42px,calc(50cqw/var(--n,10)))}}
 @media(min-width:900px) and (min-height:900px){#roomCard .playing{font-size:min(44px,calc(50cqw/var(--n,10)))}}
 @media(max-width:899px){#roomCard .hand[data-many="1"] .playing{font-size:min(28px,5cqw)}}
+/* v20261229aa: version tag at very bottom of page (lobby+room), small gray, text set from VERSION in applyLang so every release auto-updates */
+#verTag{text-align:center;font-size:10px;line-height:1.4;color:rgba(63,58,52,.45);padding:3px 0 0;flex:0 0 auto;user-select:none}
 </style></head><body><main>
 <div class="top"><div class="topbtns"><button id="tTitle" class="pillbtn"></button><button id="lobbyBtn" class="pillbtn"></button><button id="shareBtn" class="pillbtn"></button></div>
 <div class="topbtns"><button id="howBtn" aria-label="How to play">?</button><button id="langBtn" class="pillbtn">EN</button></div></div>
@@ -320,6 +322,7 @@ body:has(#roomCard:not([style*="none"])) .top{flex:0 0 auto;margin-bottom:8px}
 <button id="pass" class="alt"></button>
 <button id="start" style="display:none"></button></div></div>
 </section>
+<div id="verTag"></div>
 <div id="winOverlay" style="display:none"><div id="winBox"><div id="winText"></div><button id="winClose" class="alt"></button></div></div>
 </main>
 <script>
@@ -335,7 +338,7 @@ en:{title:'Bluffing',lobby:'Lobby',share:'Share',copied:'Link copied',rematch:'P
 const t=()=>T[lang];
 const myId='p_'+Math.random().toString(36).slice(2,9);
 let mode=null,client=null,roomId=null,password=null,isHost=false,hostId=null,roomName='';
-const VERSION='v20261229z';
+const VERSION='v20261229aa';
 let lobbyPlayers=[],started=false,rooms={},pinnedRooms={},annTimer=null,seq=0,seen=new Set();
 let lastSeen={},lobbySeq=0,lastLobbySeq=0,pingTimer=null,joinTrials=[],joinTrialPwd=null,joinTrialTimer=null,lastHostSeen=0;const pendingAcks=new Map();
 let FG=null,V=null,selectedCard=null,lastFxKey='',lastBannerKey='',winDelayGid='',winShowAt=0,prevTurn=null,soundOn=localStorage.getItem('chuiniu-sound')!=='0',audioCtx=null,lastTickSec=-1,claimSel='10',winDismissed=null,pendingJoin=null,lastWinnerName='';
@@ -588,7 +591,7 @@ function renderRooms(){const now=Date.now();
   $('joinInfo').textContent=t().joinAsk(r?(r.rn||r.room):pendingJoin);
   $('joinForm').style.display='';$('createForm').style.display='none';$('joinPwd').focus()})}
 function applyLang(){document.documentElement.lang=lang==='zh'?'zh-CN':'en';$('langBtn').textContent=lang==='zh'?'EN':'中文';
- document.title=t().title;$('tTitle').innerHTML=t().title+'<span class="dot"></span>';$('lobbyBtn').textContent=t().lobby;$('shareBtn').textContent=t().share;
+ document.title=t().title;$('verTag').textContent=VERSION;$('tTitle').innerHTML=t().title+'<span class="dot"></span>';$('lobbyBtn').textContent=t().lobby;$('shareBtn').textContent=t().share;
  $('pwd').placeholder=t().pwd;$('joinPwd').placeholder=t().pwd;$('roomNameIn').placeholder=t().roomNamePh;
  $('newRoom').textContent=t().newRoom;$('create').textContent=t().create;$('solo').textContent=t().solo;
  $('leave').textContent=t().leave;$('start').textContent=t().start;
